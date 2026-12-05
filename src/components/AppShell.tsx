@@ -1,0 +1,430 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import {
+  ChevronRight,
+  FileSpreadsheet,
+  History,
+  LogOut,
+  Menu,
+  MessageSquareText,
+  Moon,
+  Plus,
+  SendHorizontal,
+  SlidersHorizontal,
+  Smartphone,
+  Sun,
+  X,
+} from "lucide-react";
+
+interface UserInfo {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+}
+
+interface NavGroup {
+  section: string;
+  items: Array<{
+    href: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }>;
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    section: "Workspace",
+    items: [
+      {
+        href: "/dashboard",
+        label: "Bulk Sender",
+        icon: SendHorizontal,
+      },
+      {
+        href: "/dashboard/sessions",
+        label: "WAHA Numbers",
+        icon: Smartphone,
+      },
+    ],
+  },
+  {
+    section: "Data & Logs",
+    items: [
+      {
+        href: "/dashboard/history",
+        label: "Campaign History",
+        icon: History,
+      },
+      {
+        href: "/dashboard/contacts",
+        label: "CSV & Contacts",
+        icon: FileSpreadsheet,
+      },
+    ],
+  },
+  {
+    section: "System",
+    items: [
+      {
+        href: "/dashboard/settings",
+        label: "VPS Settings",
+        icon: SlidersHorizontal,
+      },
+    ],
+  },
+];
+
+const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
+
+export default function AppShell({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [user, setUser] = useState<UserInfo | null>(null);
+  const [wahaOnline, setWahaOnline] = useState<boolean | null>(null);
+  const [workingSessions, setWorkingSessions] = useState<number>(0);
+  const [isDark, setIsDark] = useState(true);
+
+  useEffect(() => {
+    const saved =
+      typeof window !== "undefined" ? localStorage.getItem("waha-theme") : null;
+    const shouldBeDark = saved !== "light";
+    document.documentElement.classList.toggle("dark", shouldBeDark);
+    const timer = setTimeout(() => setIsDark(shouldBeDark), 0);
+    return () => clearTimeout(timer);
+  }, []);
+
+  function toggleTheme() {
+    const next = !isDark;
+    setIsDark(next);
+    document.documentElement.classList.toggle("dark", next);
+    localStorage.setItem("waha-theme", next ? "dark" : "light");
+  }
+
+  useEffect(() => {
+    let active = true;
+    async function loadShellData() {
+      try {
+        const [meRes, sessRes] = await Promise.all([
+          fetch("/api/auth/me"),
+          fetch("/api/waha/sessions"),
+        ]);
+        if (!active) return;
+        if (meRes.ok) {
+          const meData = await meRes.json();
+          setUser(meData.user ?? null);
+        }
+        if (sessRes.ok) {
+          const sessData = await sessRes.json();
+          const list = Array.isArray(sessData.sessions)
+            ? sessData.sessions
+            : [];
+          setWahaOnline(true);
+          setWorkingSessions(
+            list.filter(
+              (s: { status?: string }) => s.status === "WORKING"
+            ).length
+          );
+        } else {
+          setWahaOnline(false);
+        }
+      } catch {
+        if (active) setWahaOnline(false);
+      }
+    }
+    void loadShellData();
+    return () => {
+      active = false;
+    };
+  }, [pathname]);
+
+  async function handleLogout() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    router.push("/login");
+    router.refresh();
+  }
+
+  function isActive(href: string) {
+    if (href === "/dashboard") return pathname === "/dashboard";
+    return pathname.startsWith(href);
+  }
+
+  const currentNav =
+    ALL_NAV_ITEMS.find((item) => isActive(item.href)) || ALL_NAV_ITEMS[0];
+
+  const initials = (user?.name || "WA")
+    .split(" ")
+    .map((p) => p[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+
+  function renderNavLinks(onNavigate?: () => void) {
+    return (
+      <div className="flex-1 space-y-4 overflow-y-auto px-2.5 py-3">
+        {NAV_GROUPS.map((group) => (
+          <div key={group.section}>
+            <p className="mb-1 px-2.5 text-[10px] font-bold uppercase tracking-widest text-neutral-400 dark:text-neutral-500">
+              {group.section}
+            </p>
+            <div className="space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = isActive(item.href);
+                const showSessionBadge = item.href === "/dashboard/sessions";
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={onNavigate}
+                    className={`group flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${
+                      active
+                        ? "bg-[#0dbd7f] font-semibold text-neutral-950"
+                        : "text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-[#222222] dark:hover:text-neutral-100"
+                    }`}
+                  >
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${
+                        active
+                          ? "text-neutral-950"
+                          : "text-neutral-400 group-hover:text-neutral-700 dark:text-neutral-500 dark:group-hover:text-[#0dbd7f]"
+                      }`}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                    {showSessionBadge && wahaOnline && (
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                          active
+                            ? "bg-neutral-950/15 text-neutral-950"
+                            : "bg-[#0dbd7f]/15 text-[#0dbd7f]"
+                        }`}
+                      >
+                        {workingSessions}
+                      </span>
+                    )}
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-screen bg-neutral-50 text-neutral-900 dark:bg-[#111111] dark:text-neutral-100">
+      {/* Desktop Sidebar */}
+      <aside className="hidden w-60 shrink-0 flex-col border-r border-neutral-200 bg-white dark:border-[#242424] dark:bg-[#161616] lg:flex">
+        <Link
+          href="/dashboard"
+          className="flex h-14 items-center gap-2.5 border-b border-neutral-200 px-4 dark:border-[#242424]"
+        >
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0dbd7f] text-neutral-950">
+            <MessageSquareText className="h-4 w-4" />
+          </div>
+          <div className="flex min-w-0 flex-1 items-center justify-between gap-1.5">
+            <p className="truncate text-sm font-bold tracking-tight text-neutral-900 dark:text-white">
+              WAHA Pulse
+            </p>
+            <span className="rounded bg-[#0dbd7f]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#0dbd7f]">
+              PRO
+            </span>
+          </div>
+        </Link>
+
+        {renderNavLinks()}
+
+        {/* Sidebar Footer */}
+        <div className="space-y-2 border-t border-neutral-200 p-3 dark:border-[#242424]">
+          <Link
+            href="/dashboard/sessions"
+            className="flex items-center justify-between rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-2 text-xs transition hover:border-[#0dbd7f]/50 dark:border-[#262626] dark:bg-[#111111] dark:hover:border-[#0dbd7f]/50"
+          >
+            <span className="flex items-center gap-2 font-medium text-neutral-700 dark:text-neutral-300">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  wahaOnline === true
+                    ? "bg-[#0dbd7f]"
+                    : wahaOnline === false
+                      ? "bg-rose-500"
+                      : "bg-neutral-400"
+                }`}
+              />
+              WAHA API
+            </span>
+            <span className="font-bold text-neutral-900 dark:text-white">
+              {wahaOnline === true
+                ? `${workingSessions} Active`
+                : wahaOnline === false
+                  ? "Offline"
+                  : "..."}
+            </span>
+          </Link>
+
+          <div className="flex items-center gap-2.5 rounded-lg border border-neutral-200 bg-neutral-50/70 p-2 dark:border-[#262626] dark:bg-[#111111]">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#0dbd7f] text-xs font-bold text-neutral-950">
+              {initials}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold text-neutral-900 dark:text-white">
+                {user?.name || "Workspace Admin"}
+              </p>
+              <p className="truncate text-[11px] text-neutral-500 dark:text-neutral-400">
+                {user?.email || "JWT Session"}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Sign Out"
+              className="rounded-md p-1.5 text-neutral-400 transition hover:bg-rose-500/10 hover:text-rose-500"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-black/70 backdrop-blur-xs"
+            onClick={() => setMobileOpen(false)}
+          />
+          <aside className="relative z-10 flex w-64 flex-col border-r border-neutral-200 bg-white shadow-2xl dark:border-[#242424] dark:bg-[#161616]">
+            <div className="flex h-14 items-center justify-between border-b border-neutral-200 px-4 dark:border-[#242424]">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0dbd7f] text-neutral-950">
+                  <MessageSquareText className="h-4 w-4" />
+                </div>
+                <span className="text-sm font-bold text-neutral-900 dark:text-white">
+                  WAHA Pulse
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileOpen(false)}
+                className="rounded-lg p-1.5 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 dark:hover:bg-[#222222] dark:hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {renderNavLinks(() => setMobileOpen(false))}
+
+            <div className="border-t border-neutral-200 p-3 dark:border-[#242424]">
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-500/20 dark:text-rose-300"
+              >
+                <LogOut className="h-4 w-4" />
+                Sign Out
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-neutral-200 bg-white/90 px-4 backdrop-blur-md dark:border-[#242424] dark:bg-[#111111]/90 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="rounded-lg border border-neutral-200 p-1.5 text-neutral-600 hover:bg-neutral-100 dark:border-[#2a2a2a] dark:text-neutral-300 dark:hover:bg-[#1e1e1e] lg:hidden"
+              aria-label="Open menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div>
+              <div className="flex items-center gap-1.5 text-[11px] text-neutral-400 dark:text-neutral-500">
+                <span>Dashboard</span>
+                <ChevronRight className="h-3 w-3" />
+                <span className="font-medium text-[#0dbd7f]">
+                  {currentNav.label}
+                </span>
+              </div>
+              <h2 className="text-sm font-bold text-neutral-900 dark:text-white">
+                {currentNav.label}
+              </h2>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {pathname !== "/dashboard" && (
+              <Link
+                href="/dashboard"
+                className="hidden items-center gap-1.5 rounded-lg bg-[#0dbd7f] px-3 py-1.5 text-xs font-bold text-neutral-950 transition hover:bg-[#0aa870] sm:inline-flex"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                New Campaign
+              </Link>
+            )}
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-neutral-200 bg-neutral-50 text-neutral-600 transition hover:border-[#0dbd7f]/60 hover:text-[#0dbd7f] dark:border-[#2a2a2a] dark:bg-[#181818] dark:text-neutral-300 dark:hover:border-[#0dbd7f]/60 dark:hover:text-[#0dbd7f]"
+            >
+              {isDark ? (
+                <Sun className="h-4 w-4" />
+              ) : (
+                <Moon className="h-4 w-4" />
+              )}
+            </button>
+
+            <Link
+              href="/dashboard/sessions"
+              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                wahaOnline === true
+                  ? "border-[#0dbd7f]/35 bg-[#0dbd7f]/10 text-[#0dbd7f] hover:bg-[#0dbd7f]/20"
+                  : wahaOnline === false
+                    ? "border-rose-500/30 bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 dark:text-rose-300"
+                    : "border-neutral-200 bg-neutral-100 text-neutral-600 dark:border-[#2a2a2a] dark:bg-[#181818] dark:text-neutral-400"
+              }`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  wahaOnline === true
+                    ? "bg-[#0dbd7f]"
+                    : wahaOnline === false
+                      ? "bg-rose-500"
+                      : "bg-neutral-400"
+                }`}
+              />
+              <span className="hidden sm:inline">
+                {wahaOnline === true
+                  ? `WAHA Connected (${workingSessions})`
+                  : wahaOnline === false
+                    ? "WAHA Unreachable"
+                    : "Checking WAHA..."}
+              </span>
+              <span className="sm:hidden">
+                {wahaOnline === true
+                  ? `${workingSessions} Active`
+                  : wahaOnline === false
+                    ? "Offline"
+                    : "..."}
+              </span>
+            </Link>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
+      </div>
+    </div>
+  );
+}

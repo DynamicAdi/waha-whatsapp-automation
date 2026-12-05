@@ -1,36 +1,65 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# WAHA Pulse — Bulk WhatsApp Sender & Session Manager
 
-## Getting Started
+Self-hosted Next.js 16 + Tailwind CSS + Prisma 7 + PostgreSQL application for managing [WAHA (WhatsApp HTTP API)](https://github.com/devlikeapro/waha) sessions and sending bulk WhatsApp messages with **message rotation**, **anti-ban randomized sleep delays**, **CSV & manual contact lists**, **JWT authentication**, and full **PostgreSQL history**.
 
-First, run the development server:
+## Features
+
+- **WAHA Session & Number Manager (`/sessions`)**: Create, start, stop, restart, logout, and delete WAHA sessions directly from Next.js. Scan live auto-refreshing QR codes or request phone pairing codes, and verify if target numbers exist on WhatsApp.
+- **CSV Upload + Manual Numbers (`/`)**: Drag-and-drop CSV upload with automatic column mapping (`phone`, `name`, plus custom `{{variable}}` columns), manual single/bulk paste entry, automatic deduplication, and reusable contact lists saved to PostgreSQL.
+- **Message Rotation**: Add multiple message templates (`Variant #1`, `#2`, ...) with `{{name}}`, `{{phone}}`, and CSV column interpolation, rotating either sequentially (Round-Robin) or randomly.
+- **Anti-Ban Protection**:
+  - Randomized sleep delay (`minDelaySec` – `maxDelaySec`) between every message.
+  - Batch cooling pauses (e.g., sleep 60s after every 25 messages).
+  - Optional human typing simulation (`startTyping` / `stopTyping`) and pre-send WhatsApp existence verification.
+  - Pause, Resume, Stop, and Retry Failed controls with live countdown progress.
+- **Campaign & CSV History (`/history`, `/contacts`)**: Persist all uploaded CSV lists, manual audiences, campaigns, rotated message snapshots, and per-recipient delivery logs in PostgreSQL, with 1-click CSV report export.
+- **JWT Auth & VPS Settings (`/login`, `/settings`)**: HS256 JWT authentication via HttpOnly cookies, automatic default admin bootstrap from `.env`, and UI-editable WAHA VPS credentials (`baseUrl`, `X-Api-Key`, default country code).
+
+## Quick VPS Deployment with Docker Compose
+
+1. Copy the environment template and set your secrets:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Update `POSTGRES_PASSWORD`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `WAHA_API_KEY`, and `WAHA_DASHBOARD_PASSWORD` in `.env`.
+*(If serving behind HTTPS on a domain, set `COOKIE_SECURE="true"`.)*
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+2. Build and start PostgreSQL, schema migration, WAHA, and the Next.js app:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+docker compose up -d --build
+```
 
-## Learn More
+3. Open the app:
+   - **WAHA Pulse UI**: `http://YOUR_VPS_IP:3000`
+   - **WAHA Built-in Dashboard**: `http://YOUR_VPS_IP:3001/dashboard`
 
-To learn more about Next.js, take a look at the following resources:
+4. Sign in with `ADMIN_EMAIL` and `ADMIN_PASSWORD`, go to **WAHA Numbers**, create/start `default` (or custom session names if using `devlikeapro/waha-plus`), scan the QR code, and launch your first campaign!
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Sample CSV Format
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```csv
+phone,name,company
++919876543210,Priya Sharma,Acme Labs
++14155550199,Marcus Lee,Northstar Co
+```
 
-## Deploy on Vercel
+Then in your message rotation templates, use:
+- `Hi {{name}} from {{company}}, quick update regarding your account!`
+- `Hello {{name}}, reaching out from our team regarding {{company}}.`
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Local Development
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+npm install
+npx prisma generate
+npx prisma db push
+npm run dev
+```
+
+## Notes on WAHA Core vs WAHA Plus
+
+- The free `devlikeapro/waha:latest` image (WAHA Core) supports **one** active session named `default`.
+- If you run multiple WhatsApp numbers concurrently on one WAHA instance, use `devlikeapro/waha-plus` in `docker-compose.yml`, or point **VPS Settings** to a remote WAHA Plus server.

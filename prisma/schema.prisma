@@ -1,0 +1,130 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum CampaignStatus {
+  DRAFT
+  RUNNING
+  PAUSED
+  COMPLETED
+  CANCELLED
+  FAILED
+}
+
+enum RecipientStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+model User {
+  id           String        @id @default(cuid())
+  email        String        @unique
+  name         String
+  passwordHash String
+  role         String        @default("admin")
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  wahaConfigs  WahaConfig[]
+  contactLists ContactList[]
+  campaigns    Campaign[]
+}
+
+model WahaConfig {
+  id                 String   @id @default(cuid())
+  userId             String   @unique
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name               String   @default("Primary VPS WAHA")
+  baseUrl            String
+  apiKey             String
+  defaultCountryCode String   @default("")
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
+
+model ContactList {
+  id            String     @id @default(cuid())
+  userId        String
+  user          User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name          String
+  sourceType    String     @default("CSV")
+  fileName      String?
+  rawCsvHeader  Json?
+  totalContacts Int        @default(0)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+  contacts      Contact[]
+  campaigns     Campaign[]
+
+  @@index([userId, createdAt(sort: Desc)])
+}
+
+model Contact {
+  id            String      @id @default(cuid())
+  contactListId String
+  contactList   ContactList @relation(fields: [contactListId], references: [id], onDelete: Cascade)
+  phone         String
+  name          String?
+  variables     Json?
+  source        String      @default("CSV")
+  createdAt     DateTime    @default(now())
+
+  @@index([contactListId])
+  @@index([phone])
+}
+
+model Campaign {
+  id             String              @id @default(cuid())
+  userId         String
+  user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contactListId  String?
+  contactList    ContactList?        @relation(fields: [contactListId], references: [id], onDelete: SetNull)
+  name           String
+  wahaSession    String              @default("default")
+  status         CampaignStatus      @default(DRAFT)
+  messages       Json
+  rotationMode   String              @default("ROUND_ROBIN")
+  minDelaySec    Int                 @default(8)
+  maxDelaySec    Int                 @default(18)
+  batchSize      Int                 @default(25)
+  batchPauseSec  Int                 @default(60)
+  simulateTyping Boolean             @default(true)
+  verifyNumber   Boolean             @default(false)
+  totalCount     Int                 @default(0)
+  sentCount      Int                 @default(0)
+  failedCount    Int                 @default(0)
+  skippedCount   Int                 @default(0)
+  startedAt      DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  recipients     CampaignRecipient[]
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status])
+}
+
+model CampaignRecipient {
+  id            String          @id @default(cuid())
+  campaignId    String
+  campaign      Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  phone         String
+  name          String?
+  variables     Json?
+  status        RecipientStatus @default(PENDING)
+  messageUsed   String?
+  templateIndex Int?
+  wahaMessageId String?
+  errorMessage  String?
+  sentAt        DateTime?
+  createdAt     DateTime        @default(now())
+
+  @@index([campaignId, status])
+  @@index([phone])
+}
