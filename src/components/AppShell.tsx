@@ -8,11 +8,12 @@ import {
   FileSpreadsheet,
   History,
   LogOut,
+  LucideMessagesCircle,
+  Mail,
   Menu,
   MessageSquareText,
   Moon,
   Plus,
-  SendHorizontal,
   SlidersHorizontal,
   Smartphone,
   Sun,
@@ -41,8 +42,13 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       {
         href: "/dashboard",
-        label: "Bulk Sender",
-        icon: SendHorizontal,
+        label: "WhatsApp Sender",
+        icon: LucideMessagesCircle,
+      },
+      {
+        href: "/dashboard/email",
+        label: "Email Sender",
+        icon: Mail,
       },
       {
         href: "/dashboard/sessions",
@@ -185,27 +191,24 @@ export default function AppShell({
                     key={item.href}
                     href={item.href}
                     onClick={onNavigate}
-                    className={`group flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${
-                      active
-                        ? "bg-[#0dbd7f] font-semibold text-neutral-950"
-                        : "text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-[#222222] dark:hover:text-neutral-100"
-                    }`}
+                    className={`group flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${active
+                      ? "bg-[#0dbd7f] font-semibold text-neutral-950"
+                      : "text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-[#222222] dark:hover:text-neutral-100"
+                      }`}
                   >
                     <Icon
-                      className={`h-4 w-4 shrink-0 ${
-                        active
-                          ? "text-neutral-950"
-                          : "text-neutral-400 group-hover:text-neutral-700 dark:text-neutral-500 dark:group-hover:text-[#0dbd7f]"
-                      }`}
+                      className={`h-4 w-4 shrink-0 ${active
+                        ? "text-neutral-950"
+                        : "text-neutral-400 group-hover:text-neutral-700 dark:text-neutral-500 dark:group-hover:text-[#0dbd7f]"
+                        }`}
                     />
                     <span className="min-w-0 flex-1 truncate">{item.label}</span>
                     {showSessionBadge && wahaOnline && (
                       <span
-                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                          active
-                            ? "bg-neutral-950/15 text-neutral-950"
-                            : "bg-[#0dbd7f]/15 text-[#0dbd7f]"
-                        }`}
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${active
+                          ? "bg-neutral-950/15 text-neutral-950"
+                          : "bg-[#0dbd7f]/15 text-[#0dbd7f]"
+                          }`}
                       >
                         {workingSessions}
                       </span>
@@ -251,13 +254,12 @@ export default function AppShell({
           >
             <span className="flex items-center gap-2 font-medium text-neutral-700 dark:text-neutral-300">
               <span
-                className={`h-2 w-2 rounded-full ${
-                  wahaOnline === true
-                    ? "bg-[#0dbd7f]"
-                    : wahaOnline === false
-                      ? "bg-rose-500"
-                      : "bg-neutral-400"
-                }`}
+                className={`h-2 w-2 rounded-full ${wahaOnline === true
+                  ? "bg-[#0dbd7f]"
+                  : wahaOnline === false
+                    ? "bg-rose-500"
+                    : "bg-neutral-400"
+                  }`}
               />
               WAHA API
             </span>
@@ -388,22 +390,20 @@ export default function AppShell({
 
             <Link
               href="/dashboard/sessions"
-              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                wahaOnline === true
-                  ? "border-[#0dbd7f]/35 bg-[#0dbd7f]/10 text-[#0dbd7f] hover:bg-[#0dbd7f]/20"
-                  : wahaOnline === false
-                    ? "border-rose-500/30 bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 dark:text-rose-300"
-                    : "border-neutral-200 bg-neutral-100 text-neutral-600 dark:border-[#2a2a2a] dark:bg-[#181818] dark:text-neutral-400"
-              }`}
+              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold transition ${wahaOnline === true
+                ? "border-[#0dbd7f]/35 bg-[#0dbd7f]/10 text-[#0dbd7f] hover:bg-[#0dbd7f]/20"
+                : wahaOnline === false
+                  ? "border-rose-500/30 bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 dark:text-rose-300"
+                  : "border-neutral-200 bg-neutral-100 text-neutral-600 dark:border-[#2a2a2a] dark:bg-[#181818] dark:text-neutral-400"
+                }`}
             >
               <span
-                className={`h-2 w-2 rounded-full ${
-                  wahaOnline === true
-                    ? "bg-[#0dbd7f]"
-                    : wahaOnline === false
-                      ? "bg-rose-500"
-                      : "bg-neutral-400"
-                }`}
+                className={`h-2 w-2 rounded-full ${wahaOnline === true
+                  ? "bg-[#0dbd7f]"
+                  : wahaOnline === false
+                    ? "bg-rose-500"
+                    : "bg-neutral-400"
+                  }`}
               />
               <span className="hidden sm:inline">
                 {wahaOnline === true

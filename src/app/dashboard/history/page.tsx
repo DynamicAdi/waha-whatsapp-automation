@@ -6,6 +6,8 @@ import {
   Download,
   ExternalLink,
   History,
+  Mail,
+  MessageSquareText,
   Pause,
   Play,
   RefreshCw,
@@ -13,7 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 
-interface CampaignSummary {
+interface WhatsAppCampaignSummary {
   id: string;
   name: string;
   wahaSession: string;
@@ -35,16 +37,49 @@ interface CampaignSummary {
   } | null;
 }
 
+interface EmailCampaignSummary {
+  id: string;
+  name: string;
+  status: string;
+  subjects: unknown;
+  bodies: unknown;
+  rotationMode: string;
+  minDelaySec: number;
+  maxDelaySec: number;
+  totalCount: number;
+  sentCount: number;
+  failedCount: number;
+  skippedCount: number;
+  createdAt: string;
+  contactList?: {
+    id: string;
+    name: string;
+    fileName?: string | null;
+    sourceType: string;
+  } | null;
+}
+
 export default function HistoryPage() {
-  const [campaigns, setCampaigns] = useState<CampaignSummary[]>([]);
+  const [channelTab, setChannelTab] = useState<"whatsapp" | "email">("whatsapp");
+  const [waCampaigns, setWaCampaigns] = useState<WhatsAppCampaignSummary[]>([]);
+  const [emailCampaigns, setEmailCampaigns] = useState<EmailCampaignSummary[]>(
+    []
+  );
   const [loading, setLoading] = useState(true);
 
-  const loadCampaigns = useCallback(async () => {
+  const loadAll = useCallback(async () => {
     try {
-      const res = await fetch("/api/campaigns");
-      if (res.ok) {
-        const data = await res.json();
-        setCampaigns(data.campaigns || []);
+      const [waRes, emailRes] = await Promise.all([
+        fetch("/api/campaigns"),
+        fetch("/api/email-campaigns"),
+      ]);
+      if (waRes.ok) {
+        const waData = await waRes.json();
+        setWaCampaigns(waData.campaigns || []);
+      }
+      if (emailRes.ok) {
+        const emData = await emailRes.json();
+        setEmailCampaigns(emData.campaigns || []);
       }
     } finally {
       setLoading(false);
@@ -52,32 +87,44 @@ export default function HistoryPage() {
   }, []);
 
   useEffect(() => {
-    void loadCampaigns();
-  }, [loadCampaigns]);
+    const t = setTimeout(() => {
+      void loadAll();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [loadAll]);
 
   useEffect(() => {
-    const hasRunning = campaigns.some((c) => c.status === "RUNNING");
+    const hasRunning =
+      waCampaigns.some((c) => c.status === "RUNNING") ||
+      emailCampaigns.some((c) => c.status === "RUNNING");
     if (!hasRunning) return;
-    const timer = setInterval(loadCampaigns, 4000);
+    const timer = setInterval(loadAll, 4000);
     return () => clearInterval(timer);
-  }, [campaigns, loadCampaigns]);
+  }, [waCampaigns, emailCampaigns, loadAll]);
 
   async function handleAction(
+    channel: "whatsapp" | "email",
     id: string,
     action: "start" | "resume" | "pause" | "cancel" | "retry_failed"
   ) {
-    await fetch(`/api/campaigns/${id}`, {
+    const base =
+      channel === "whatsapp" ? "/api/campaigns" : "/api/email-campaigns";
+    await fetch(`${base}/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action }),
     });
-    await loadCampaigns();
+    await loadAll();
   }
 
-  async function handleDelete(id: string) {
-    await fetch(`/api/campaigns/${id}`, { method: "DELETE" });
-    await loadCampaigns();
+  async function handleDelete(channel: "whatsapp" | "email", id: string) {
+    const base =
+      channel === "whatsapp" ? "/api/campaigns" : "/api/email-campaigns";
+    await fetch(`${base}/${id}`, { method: "DELETE" });
+    await loadAll();
   }
+
+  const activeList = channelTab === "whatsapp" ? waCampaigns : emailCampaigns;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
@@ -87,13 +134,13 @@ export default function HistoryPage() {
             Campaign &amp; Message History
           </h1>
           <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            All campaigns, rotation variants, and delivery metrics persisted in PostgreSQL
+            WhatsApp &amp; Email campaigns, rotation variants, and delivery metrics persisted in PostgreSQL
           </p>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={loadCampaigns}
+            onClick={loadAll}
             className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-200 dark:hover:bg-[#222222]"
           >
             <RefreshCw
@@ -102,22 +149,52 @@ export default function HistoryPage() {
             Refresh
           </button>
           <Link
-            href="/dashboard"
+            href={channelTab === "whatsapp" ? "/dashboard" : "/dashboard/email"}
             className="inline-flex items-center rounded-xl bg-[#0dbd7f] px-3.5 py-2 text-xs font-bold text-neutral-950 hover:bg-[#0aa870]"
           >
-            New Campaign
+            New {channelTab === "whatsapp" ? "WhatsApp" : "Email"} Campaign
           </Link>
         </div>
       </div>
 
-      {campaigns.length === 0 && !loading ? (
+      {/* Channel Switcher */}
+      <div className="flex max-w-md rounded-xl border border-neutral-200 bg-white p-1 dark:border-[#242424] dark:bg-[#181818]">
+        <button
+          type="button"
+          onClick={() => setChannelTab("whatsapp")}
+          className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-xs font-bold transition ${
+            channelTab === "whatsapp"
+              ? "bg-[#0dbd7f] text-neutral-950"
+              : "text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200"
+          }`}
+        >
+          <MessageSquareText className="h-3.5 w-3.5" />
+          WhatsApp ({waCampaigns.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setChannelTab("email")}
+          className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-xs font-bold transition ${
+            channelTab === "email"
+              ? "bg-[#0dbd7f] text-neutral-950"
+              : "text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200"
+          }`}
+        >
+          <Mail className="h-3.5 w-3.5" />
+          Email ({emailCampaigns.length})
+        </button>
+      </div>
+
+      {activeList.length === 0 && !loading ? (
         <div className="rounded-2xl border border-dashed border-neutral-300 bg-white p-12 text-center dark:border-[#2e2e2e] dark:bg-[#181818]">
           <History className="mx-auto h-10 w-10 text-neutral-400" />
           <h3 className="mt-3 text-sm font-bold text-neutral-900 dark:text-white">
-            No Campaigns Yet
+            No {channelTab === "whatsapp" ? "WhatsApp" : "Email"} Campaigns Yet
           </h3>
           <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-            Launch your first bulk campaign from the Bulk Sender workspace.
+            Launch your first campaign from the{" "}
+            {channelTab === "whatsapp" ? "Bulk Sender" : "Email Bulk Sender"}{" "}
+            workspace.
           </p>
         </div>
       ) : (
@@ -128,7 +205,9 @@ export default function HistoryPage() {
                 <tr>
                   <th className="px-4 py-3 font-semibold">Campaign</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
-                  <th className="px-4 py-3 font-semibold">Session</th>
+                  <th className="px-4 py-3 font-semibold">
+                    {channelTab === "whatsapp" ? "Session" : "Channel"}
+                  </th>
                   <th className="px-4 py-3 font-semibold">Rotation / Delay</th>
                   <th className="px-4 py-3 font-semibold">Delivery</th>
                   <th className="px-4 py-3 font-semibold">Created</th>
@@ -138,10 +217,37 @@ export default function HistoryPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 dark:divide-[#242424]">
-                {campaigns.map((c) => {
-                  const variantCount = Array.isArray(c.messages)
-                    ? c.messages.length
-                    : 1;
+                {activeList.map((c) => {
+                  const detailHref =
+                    channelTab === "whatsapp"
+                      ? `/dashboard/history/${c.id}`
+                      : `/dashboard/history/email/${c.id}`;
+                  const exportHref =
+                    channelTab === "whatsapp"
+                      ? `/api/campaigns/${c.id}/export`
+                      : `/api/email-campaigns/${c.id}/export`;
+                  const variantLabel =
+                    channelTab === "whatsapp"
+                      ? `${
+                          Array.isArray(
+                            (c as WhatsAppCampaignSummary).messages
+                          )
+                            ? ((c as WhatsAppCampaignSummary).messages as unknown[])
+                                .length
+                            : 1
+                        } msg`
+                      : `${
+                          Array.isArray((c as EmailCampaignSummary).subjects)
+                            ? ((c as EmailCampaignSummary).subjects as unknown[])
+                                .length
+                            : 1
+                        }S / ${
+                          Array.isArray((c as EmailCampaignSummary).bodies)
+                            ? ((c as EmailCampaignSummary).bodies as unknown[])
+                                .length
+                            : 1
+                        }B`;
+
                   return (
                     <tr
                       key={c.id}
@@ -149,7 +255,7 @@ export default function HistoryPage() {
                     >
                       <td className="px-4 py-3">
                         <Link
-                          href={`/dashboard/history/${c.id}`}
+                          href={detailHref}
                           className="font-bold text-neutral-900 hover:text-[#0dbd7f] dark:text-white dark:hover:text-[#0dbd7f]"
                         >
                           {c.name}
@@ -178,10 +284,12 @@ export default function HistoryPage() {
                         </span>
                       </td>
                       <td className="px-4 py-3 font-mono text-neutral-700 dark:text-neutral-300">
-                        {c.wahaSession}
+                        {channelTab === "whatsapp"
+                          ? (c as WhatsAppCampaignSummary).wahaSession
+                          : "SMTP"}
                       </td>
                       <td className="px-4 py-3 text-neutral-600 dark:text-neutral-300">
-                        {variantCount} msg · {c.rotationMode}
+                        {variantLabel} · {c.rotationMode}
                         <p className="text-[11px] text-neutral-400 dark:text-neutral-500">
                           {c.minDelaySec}–{c.maxDelaySec}s delay
                         </p>
@@ -208,7 +316,9 @@ export default function HistoryPage() {
                           {c.status === "RUNNING" ? (
                             <button
                               type="button"
-                              onClick={() => handleAction(c.id, "pause")}
+                              onClick={() =>
+                                handleAction(channelTab, c.id, "pause")
+                              }
                               title="Pause"
                               className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-1.5 text-amber-600 hover:bg-amber-500/20 dark:text-amber-300"
                             >
@@ -218,7 +328,9 @@ export default function HistoryPage() {
                             (c.status === "PAUSED" || c.status === "DRAFT") && (
                               <button
                                 type="button"
-                                onClick={() => handleAction(c.id, "resume")}
+                                onClick={() =>
+                                  handleAction(channelTab, c.id, "resume")
+                                }
                                 title="Start / Resume"
                                 className="rounded-lg border border-[#0dbd7f]/35 bg-[#0dbd7f]/10 p-1.5 text-[#0dbd7f] hover:bg-[#0dbd7f]/20"
                               >
@@ -230,7 +342,9 @@ export default function HistoryPage() {
                           {(c.status === "RUNNING" || c.status === "PAUSED") && (
                             <button
                               type="button"
-                              onClick={() => handleAction(c.id, "cancel")}
+                              onClick={() =>
+                                handleAction(channelTab, c.id, "cancel")
+                              }
                               title="Stop"
                               className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-600 hover:bg-rose-500/20 dark:text-rose-300"
                             >
@@ -239,7 +353,7 @@ export default function HistoryPage() {
                           )}
 
                           <a
-                            href={`/api/campaigns/${c.id}/export`}
+                            href={exportHref}
                             title="Export CSV"
                             className="rounded-lg border border-neutral-200 p-1.5 text-neutral-600 hover:bg-neutral-100 dark:border-[#2e2e2e] dark:text-neutral-300 dark:hover:bg-[#222222]"
                           >
@@ -247,7 +361,7 @@ export default function HistoryPage() {
                           </a>
 
                           <Link
-                            href={`/dashboard/history/${c.id}`}
+                            href={detailHref}
                             title="View Logs"
                             className="rounded-lg border border-neutral-200 p-1.5 text-neutral-600 hover:bg-neutral-100 dark:border-[#2e2e2e] dark:text-neutral-300 dark:hover:bg-[#222222]"
                           >
@@ -256,7 +370,7 @@ export default function HistoryPage() {
 
                           <button
                             type="button"
-                            onClick={() => handleDelete(c.id)}
+                            onClick={() => handleDelete(channelTab, c.id)}
                             title="Delete"
                             className="rounded-lg border border-neutral-200 p-1.5 text-rose-500 hover:bg-rose-500/10 dark:border-[#2e2e2e]"
                           >

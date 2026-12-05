@@ -2,21 +2,28 @@ import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
+import { normalizeEmail } from "@/lib/email";
 import { normalizePhone } from "@/lib/phone";
 import { getUserWahaCredentials } from "@/lib/waha";
 
-export async function GET() {
+export async function GET(request: Request) {
   const user = await getSessionUser();
   if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  const { searchParams } = new URL(request.url);
+  const channel = searchParams.get("channel");
+
   const lists = await prisma.contactList.findMany({
-    where: { userId: user.userId },
+    where: {
+      userId: user.userId,
+      ...(channel === "EMAIL" || channel === "WHATSAPP" ? { channel } : {}),
+    },
     orderBy: { createdAt: "desc" },
     include: {
       _count: {
-        select: { contacts: true, campaigns: true },
+        select: { contacts: true, campaigns: true, emailCampaigns: true },
       },
     },
   });
@@ -32,6 +39,7 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
+    const channel = body.channel === "EMAIL" ? "EMAIL" : "WHATSAPP";
     const name =
       typeof body.name === "string" && body.name.trim()
         ? body.name.trim()
@@ -55,6 +63,7 @@ export async function POST(request: Request) {
       string,
       {
         phone: string;
+        email: string | null;
         name: string | null;
         variables: Prisma.InputJsonValue | undefined;
         source: string;
@@ -63,32 +72,60 @@ export async function POST(request: Request) {
 
     for (const item of incoming) {
       if (!item || typeof item !== "object") continue;
-      const rawPhone = String((item as Record<string, unknown>).phone ?? "");
-      const phone = normalizePhone(rawPhone, countryCode);
-      if (!phone) continue;
+      const obj = item as Record<string, unknown>;
+      const rawName = obj.name;
+      const rawVars = obj.variables;
+      const src = obj.source;
 
-      if (!deduped.has(phone)) {
-        const rawName = (item as Record<string, unknown>).name;
-        const rawVars = (item as Record<string, unknown>).variables;
-        const src = (item as Record<string, unknown>).source;
-        deduped.set(phone, {
-          phone,
-          name:
-            typeof rawName === "string" && rawName.trim()
-              ? rawName.trim()
-              : null,
-          variables:
-            rawVars && typeof rawVars === "object"
-              ? (rawVars as Prisma.InputJsonValue)
-              : undefined,
-          source: src === "MANUAL" ? "MANUAL" : "CSV",
-        });
+      if (channel === "EMAIL") {
+        const email = normalizeEmail(String(obj.email ?? ""));
+        if (!email) continue;
+        if (!deduped.has(email)) {
+          deduped.set(email, {
+            phone: "",
+            email,
+            name:
+              typeof rawName === "string" && rawName.trim()
+                ? rawName.trim()
+                : null,
+            variables:
+              rawVars && typeof rawVars === "object"
+                ? (rawVars as Prisma.InputJsonValue)
+                : undefined,
+            source: src === "MANUAL" ? "MANUAL" : "CSV",
+          });
+        }
+      } else {
+        const phone = normalizePhone(String(obj.phone ?? ""), countryCode);
+        if (!phone) continue;
+        if (!deduped.has(phone)) {
+          const optEmail =
+            typeof obj.email === "string" ? normalizeEmail(obj.email) : null;
+          deduped.set(phone, {
+            phone,
+            email: optEmail,
+            name:
+              typeof rawName === "string" && rawName.trim()
+                ? rawName.trim()
+                : null,
+            variables:
+              rawVars && typeof rawVars === "object"
+                ? (rawVars as Prisma.InputJsonValue)
+                : undefined,
+            source: src === "MANUAL" ? "MANUAL" : "CSV",
+          });
+        }
       }
     }
 
     if (deduped.size === 0) {
       return NextResponse.json(
-        { error: "No valid phone numbers found to save." },
+        {
+          error:
+            channel === "EMAIL"
+              ? "No valid email addresses found to save."
+              : "No valid phone numbers found to save.",
+        },
         { status: 400 }
       );
     }
@@ -98,6 +135,7 @@ export async function POST(request: Request) {
       data: {
         userId: user.userId,
         name,
+        channel,
         sourceType,
         fileName,
         rawCsvHeader: rawCsvHeader
@@ -109,7 +147,9 @@ export async function POST(request: Request) {
         },
       },
       include: {
-        _count: { select: { contacts: true, campaigns: true } },
+        _count: {
+          select: { contacts: true, campaigns: true, emailCampaigns: true },
+        },
       },
     });
 

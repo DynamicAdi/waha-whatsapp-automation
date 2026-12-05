@@ -24,16 +24,18 @@ enum RecipientStatus {
 }
 
 model User {
-  id           String        @id @default(cuid())
-  email        String        @unique
-  name         String
-  passwordHash String
-  role         String        @default("admin")
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
-  wahaConfigs  WahaConfig[]
-  contactLists ContactList[]
-  campaigns    Campaign[]
+  id             String          @id @default(cuid())
+  email          String          @unique
+  name           String
+  passwordHash   String
+  role           String          @default("admin")
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  wahaConfigs    WahaConfig[]
+  smtpConfigs    SmtpConfig[]
+  contactLists   ContactList[]
+  campaigns      Campaign[]
+  emailCampaigns EmailCampaign[]
 }
 
 model WahaConfig {
@@ -48,19 +50,43 @@ model WahaConfig {
   updatedAt          DateTime @updatedAt
 }
 
+model SmtpConfig {
+  id               String   @id @default(cuid())
+  userId           String   @unique
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name             String   @default("Primary SMTP")
+  host             String
+  port             Int      @default(587)
+  secure           Boolean  @default(false)
+  username         String
+  password         String
+  fromName         String
+  fromEmail        String
+  replyTo          String   @default("")
+  unsubscribeEmail String   @default("")
+  unsubscribeUrl   String   @default("")
+  dkimDomain       String   @default("")
+  dkimSelector     String   @default("")
+  dkimPrivateKey   String   @default("")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
 model ContactList {
-  id            String     @id @default(cuid())
-  userId        String
-  user          User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name          String
-  sourceType    String     @default("CSV")
-  fileName      String?
-  rawCsvHeader  Json?
-  totalContacts Int        @default(0)
-  createdAt     DateTime   @default(now())
-  updatedAt     DateTime   @updatedAt
-  contacts      Contact[]
-  campaigns     Campaign[]
+  id             String          @id @default(cuid())
+  userId         String
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name           String
+  channel        String          @default("WHATSAPP")
+  sourceType     String          @default("CSV")
+  fileName       String?
+  rawCsvHeader   Json?
+  totalContacts  Int             @default(0)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  contacts       Contact[]
+  campaigns      Campaign[]
+  emailCampaigns EmailCampaign[]
 
   @@index([userId, createdAt(sort: Desc)])
 }
@@ -69,7 +95,8 @@ model Contact {
   id            String      @id @default(cuid())
   contactListId String
   contactList   ContactList @relation(fields: [contactListId], references: [id], onDelete: Cascade)
-  phone         String
+  phone         String      @default("")
+  email         String?
   name          String?
   variables     Json?
   source        String      @default("CSV")
@@ -77,6 +104,7 @@ model Contact {
 
   @@index([contactListId])
   @@index([phone])
+  @@index([email])
 }
 
 model Campaign {
@@ -127,4 +155,56 @@ model CampaignRecipient {
 
   @@index([campaignId, status])
   @@index([phone])
+}
+
+model EmailCampaign {
+  id                 String                   @id @default(cuid())
+  userId             String
+  user               User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contactListId      String?
+  contactList        ContactList?             @relation(fields: [contactListId], references: [id], onDelete: SetNull)
+  name               String
+  status             CampaignStatus           @default(DRAFT)
+  subjects           Json
+  bodies             Json
+  contentType        String                   @default("MIXED")
+  rotationMode       String                   @default("ROUND_ROBIN")
+  minDelaySec        Int                      @default(12)
+  maxDelaySec        Int                      @default(28)
+  batchSize          Int                      @default(20)
+  batchPauseSec      Int                      @default(90)
+  verifyMx           Boolean                  @default(true)
+  includeUnsubscribe Boolean                  @default(true)
+  totalCount         Int                      @default(0)
+  sentCount          Int                      @default(0)
+  failedCount        Int                      @default(0)
+  skippedCount       Int                      @default(0)
+  startedAt          DateTime?
+  completedAt        DateTime?
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+  recipients         EmailCampaignRecipient[]
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status])
+}
+
+model EmailCampaignRecipient {
+  id            String          @id @default(cuid())
+  campaignId    String
+  campaign      EmailCampaign   @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  email         String
+  name          String?
+  variables     Json?
+  status        RecipientStatus @default(PENDING)
+  subjectUsed   String?
+  bodyUsed      String?
+  templateIndex Int?
+  messageId     String?
+  errorMessage  String?
+  sentAt        DateTime?
+  createdAt     DateTime        @default(now())
+
+  @@index([campaignId, status])
+  @@index([email])
 }

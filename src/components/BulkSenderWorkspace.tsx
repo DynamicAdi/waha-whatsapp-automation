@@ -224,7 +224,7 @@ export default function BulkSenderWorkspace() {
       const [sessRes, cfgRes, listsRes, campsRes] = await Promise.all([
         fetch("/api/waha/sessions"),
         fetch("/api/waha/config"),
-        fetch("/api/contacts"),
+        fetch("/api/contacts?channel=WHATSAPP"),
         fetch("/api/campaigns"),
       ]);
 
