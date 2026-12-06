@@ -8,7 +8,7 @@ services:
       # Bound to localhost by default (safe when the Next.js app runs on the same machine).
       # If the app runs on a different machine, set WAHA_BIND=0.0.0.0 in .env
       # and protect the port with a firewall / reverse proxy.
-      - "${WAHA_BIND:-127.0.0.1}:${WAHA_PORT:-3090}:3000"
+      - "${WAHA_BIND:-0.0.0.0}:${WAHA_PORT:-3090}:3000"
     environment:
       # --- API auth (send as header: X-Api-Key) ---
       WAHA_API_KEY: ${WAHA_API_KEY:-change_this_waha_api_key}
