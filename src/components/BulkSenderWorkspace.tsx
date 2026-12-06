@@ -27,7 +27,12 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
-import { interpolateMessage, normalizePhone, parseManualNumbers } from "@/lib/phone";
+import {
+  interpolateMessage,
+  normalizePhone,
+  parseManualNumbers,
+} from "@/lib/phone";
+import IndianPhoneInput from "./PhoneNo";
 
 interface WahaSession {
   name: string;
@@ -128,7 +133,13 @@ function guessPhoneColumn(headers: string[]): string {
 }
 
 function guessNameColumn(headers: string[]): string {
-  const candidates = ["name", "full_name", "fullname", "first_name", "customer"];
+  const candidates = [
+    "name",
+    "full_name",
+    "fullname",
+    "first_name",
+    "customer",
+  ];
   const lower = headers.map((h) => h.toLowerCase().trim());
   for (const c of candidates) {
     const idx = lower.findIndex((h) => h === c || h.includes(c));
@@ -147,7 +158,9 @@ export default function BulkSenderWorkspace() {
   const [wahaError, setWahaError] = useState<string | null>(null);
   const [loadingSessions, setLoadingSessions] = useState(true);
 
-  const [audienceTab, setAudienceTab] = useState<"csv" | "manual" | "saved">("csv");
+  const [audienceTab, setAudienceTab] = useState<"csv" | "manual" | "saved">(
+    "csv",
+  );
   const [recipients, setRecipients] = useState<QueuedRecipient[]>([]);
   const [csvFileName, setCsvFileName] = useState<string | null>(null);
   const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
@@ -163,7 +176,7 @@ export default function BulkSenderWorkspace() {
   const [manualFeedback, setManualFeedback] = useState<string | null>(null);
 
   const [campaignName, setCampaignName] = useState(
-    () => `Bulk Blast ${new Date().toLocaleDateString()}`
+    () => `Bulk Blast ${new Date().toLocaleDateString()}`,
   );
   const [messages, setMessages] = useState<string[]>([
     "Hi {{name}}, hope you are doing great! Wanted to share a quick update with you.",
@@ -171,7 +184,7 @@ export default function BulkSenderWorkspace() {
   ]);
   const [activeMsgIndex, setActiveMsgIndex] = useState(0);
   const [rotationMode, setRotationMode] = useState<"ROUND_ROBIN" | "RANDOM">(
-    "ROUND_ROBIN"
+    "ROUND_ROBIN",
   );
 
   const [minDelaySec, setMinDelaySec] = useState(8);
@@ -185,7 +198,9 @@ export default function BulkSenderWorkspace() {
   const [savingList, setSavingList] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
-  const [activeCampaign, setActiveCampaign] = useState<ActiveCampaign | null>(null);
+  const [activeCampaign, setActiveCampaign] = useState<ActiveCampaign | null>(
+    null,
+  );
   const [countdownSec, setCountdownSec] = useState<number>(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -196,7 +211,7 @@ export default function BulkSenderWorkspace() {
         p.minDelaySec === minDelaySec &&
         p.maxDelaySec === maxDelaySec &&
         p.batchSize === batchSize &&
-        p.batchPauseSec === batchPauseSec
+        p.batchPauseSec === batchPauseSec,
     );
     return found?.id ?? "custom";
   }, [minDelaySec, maxDelaySec, batchSize, batchPauseSec]);
@@ -260,7 +275,7 @@ export default function BulkSenderWorkspace() {
         const campsData = await campsRes.json();
         const campaigns: ActiveCampaign[] = campsData.campaigns || [];
         const runningOrPaused = campaigns.find(
-          (c) => c.status === "RUNNING" || c.status === "PAUSED"
+          (c) => c.status === "RUNNING" || c.status === "PAUSED",
         );
         if (runningOrPaused) {
           const detailRes = await fetch(`/api/campaigns/${runningOrPaused.id}`);
@@ -303,7 +318,7 @@ export default function BulkSenderWorkspace() {
           variables:
             c.variables && typeof c.variables === "object" ? c.variables : {},
           source: c.source === "MANUAL" ? "MANUAL" : "CSV",
-        })
+        }),
       );
       setRecipients(loaded);
       setSelectedListId(list.id);
@@ -354,7 +369,7 @@ export default function BulkSenderWorkspace() {
     const tick = () => {
       const diff = Math.max(
         0,
-        Math.ceil((activeNextSendAt - Date.now()) / 1000)
+        Math.ceil((activeNextSendAt - Date.now()) / 1000),
       );
       setCountdownSec(diff);
     };
@@ -371,7 +386,7 @@ export default function BulkSenderWorkspace() {
       rows: Record<string, string>[],
       pCol: string,
       nCol: string,
-      cc: string
+      cc: string,
     ) => {
       if (!pCol || rows.length === 0) return;
       setRecipients((prev) => {
@@ -402,7 +417,7 @@ export default function BulkSenderWorkspace() {
         return [...csvMapped, ...manualOnly];
       });
     },
-    []
+    [],
   );
 
   function handleCsvFile(file: File) {
@@ -465,13 +480,13 @@ export default function BulkSenderWorkspace() {
     setManualFeedback(null);
     const { valid, invalid } = parseManualNumbers(
       bulkManualText,
-      defaultCountryCode
+      defaultCountryCode,
     );
     if (valid.length === 0) {
       setManualFeedback(
         invalid.length > 0
           ? `No valid numbers found (${invalid.length} invalid lines).`
-          : "Paste one or more phone numbers first."
+          : "Paste one or more phone numbers first.",
       );
       return;
     }
@@ -497,7 +512,7 @@ export default function BulkSenderWorkspace() {
     setManualFeedback(
       `Added ${addedCount} unique numbers.${
         invalid.length > 0 ? ` Skipped ${invalid.length} invalid entries.` : ""
-      }`
+      }`,
     );
   }
 
@@ -510,8 +525,8 @@ export default function BulkSenderWorkspace() {
     const idx = Math.min(activeMsgIndex, messages.length - 1);
     setMessages((prev) =>
       prev.map((m, i) =>
-        i === idx ? `${m}${m.endsWith(" ") || !m ? "" : " "}{{${token}}}` : m
-      )
+        i === idx ? `${m}${m.endsWith(" ") || !m ? "" : " "}{{${token}}}` : m,
+      ),
     );
   }
 
@@ -551,7 +566,7 @@ export default function BulkSenderWorkspace() {
       setSavedLists((prev) => [data.contactList, ...prev]);
       setSelectedListId(data.contactList.id);
       setSuccessBanner(
-        `Saved "${data.contactList.name}" (${data.contactList.totalContacts} contacts) to PostgreSQL.`
+        `Saved "${data.contactList.name}" (${data.contactList.totalContacts} contacts) to PostgreSQL.`,
       );
     } catch {
       setErrorBanner("Failed to save contact list.");
@@ -577,7 +592,7 @@ export default function BulkSenderWorkspace() {
     const activeSess = sessions.find((s) => s.name === selectedSession);
     if (startNow && activeSess && activeSess.status !== "WORKING") {
       setErrorBanner(
-        `Session "${selectedSession}" is currently ${activeSess.status}. Scan QR code in WAHA Numbers first.`
+        `Session "${selectedSession}" is currently ${activeSess.status}. Scan QR code in WAHA Numbers first.`,
       );
       return;
     }
@@ -589,7 +604,8 @@ export default function BulkSenderWorkspace() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name:
-            campaignName.trim() || `Campaign ${new Date().toLocaleTimeString()}`,
+            campaignName.trim() ||
+            `Campaign ${new Date().toLocaleTimeString()}`,
           wahaSession: selectedSession,
           contactListId: selectedListId,
           recipients: selectedListId ? undefined : recipients,
@@ -625,7 +641,7 @@ export default function BulkSenderWorkspace() {
       setSuccessBanner(
         startNow
           ? "Campaign launched! Messages are sending with anti-ban delays."
-          : "Campaign saved as draft in PostgreSQL."
+          : "Campaign saved as draft in PostgreSQL.",
       );
     } catch {
       setErrorBanner("Network error while launching campaign.");
@@ -635,7 +651,7 @@ export default function BulkSenderWorkspace() {
   }
 
   async function handleCampaignAction(
-    action: "start" | "resume" | "pause" | "cancel" | "retry_failed"
+    action: "start" | "resume" | "pause" | "cancel" | "retry_failed",
   ) {
     if (!activeCampaign) return;
     try {
@@ -1051,7 +1067,8 @@ export default function BulkSenderWorkspace() {
                     2. Audience — CSV Upload &amp; Manual Numbers
                   </h3>
                   <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                    Feed a CSV file, add manual numbers, or combine both into one queue
+                    Feed a CSV file, add manual numbers, or combine both into
+                    one queue
                   </p>
                 </div>
               </div>
@@ -1114,7 +1131,10 @@ export default function BulkSenderWorkspace() {
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2 dark:border-[#262626] dark:bg-[#111111]">
                   <p className="text-xs text-neutral-600 dark:text-neutral-400">
                     Need a sample template? Download the demo CSV with{" "}
-                    <code className="font-mono text-[#0dbd7f]">phone, name, company</code>.
+                    <code className="font-mono text-[#0dbd7f]">
+                      phone, name, company
+                    </code>
+                    .
                   </p>
                   <button
                     type="button"
@@ -1174,7 +1194,7 @@ export default function BulkSenderWorkspace() {
                             csvRawRows,
                             e.target.value,
                             nameCol,
-                            defaultCountryCode
+                            defaultCountryCode,
                           );
                         }}
                         className="w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100"
@@ -1198,7 +1218,7 @@ export default function BulkSenderWorkspace() {
                             csvRawRows,
                             phoneCol,
                             e.target.value,
-                            defaultCountryCode
+                            defaultCountryCode,
                           );
                         }}
                         className="w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100"
@@ -1219,12 +1239,10 @@ export default function BulkSenderWorkspace() {
             {audienceTab === "manual" && (
               <div className="space-y-4">
                 <div className="grid gap-2 sm:grid-cols-12">
-                  <input
-                    type="text"
+                  <IndianPhoneInput
                     value={quickPhone}
-                    onChange={(e) => setQuickPhone(e.target.value)}
-                    placeholder="Phone e.g. +919876543210"
-                    className="rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-[#0dbd7f] focus:outline-none dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-100 dark:placeholder:text-neutral-500 sm:col-span-5"
+                    onChange={setQuickPhone}
+                    className="sm:col-span-5"
                   />
                   <input
                     type="text"
@@ -1235,6 +1253,7 @@ export default function BulkSenderWorkspace() {
                   />
                   <button
                     type="button"
+                    disabled={!quickPhone.trim()}
                     onClick={handleAddQuickManual}
                     className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0dbd7f] px-3 py-2 text-sm font-bold text-neutral-950 hover:bg-[#0aa870] sm:col-span-3"
                   >
@@ -1252,12 +1271,15 @@ export default function BulkSenderWorkspace() {
                     rows={4}
                     value={bulkManualText}
                     onChange={(e) => setBulkManualText(e.target.value)}
-                    placeholder={"+919876543210, Priya\n+14155550199, Marcus\n919811112222"}
+                    placeholder={
+                      "+919876543210, Priya\n+14155550199, Marcus\n919811112222"
+                    }
                     className="w-full rounded-xl border border-neutral-300 bg-white p-3 font-mono text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-[#0dbd7f] focus:outline-none dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-100 dark:placeholder:text-neutral-500"
                   />
                   <div className="mt-2 flex items-center justify-between gap-2">
                     <span className="text-xs text-neutral-500 dark:text-neutral-400">
-                      {manualFeedback || "Duplicates are automatically removed."}
+                      {manualFeedback ||
+                        "Duplicates are automatically removed."}
                     </span>
                     <button
                       type="button"
@@ -1276,7 +1298,8 @@ export default function BulkSenderWorkspace() {
               <div className="space-y-2">
                 {savedLists.length === 0 ? (
                   <p className="rounded-xl bg-neutral-50 p-4 text-center text-xs text-neutral-500 dark:bg-[#111111] dark:text-neutral-400">
-                    No saved contact lists yet. Upload a CSV or save a manual list.
+                    No saved contact lists yet. Upload a CSV or save a manual
+                    list.
                   </p>
                 ) : (
                   <div className="max-h-56 divide-y divide-neutral-100 overflow-y-auto rounded-xl border border-neutral-200 dark:divide-[#242424] dark:border-[#262626]">
@@ -1402,7 +1425,8 @@ export default function BulkSenderWorkspace() {
                     3. Message Templates &amp; Rotation
                   </h3>
                   <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                    Add multiple message variants to rotate across recipients and reduce spam flags
+                    Add multiple message variants to rotate across recipients
+                    and reduce spam flags
                   </p>
                 </div>
               </div>
@@ -1468,7 +1492,9 @@ export default function BulkSenderWorkspace() {
                       <button
                         type="button"
                         onClick={() =>
-                          setMessages((prev) => prev.filter((_, i) => i !== idx))
+                          setMessages((prev) =>
+                            prev.filter((_, i) => i !== idx),
+                          )
                         }
                         className="inline-flex items-center gap-1 text-xs text-rose-500 hover:text-rose-400"
                       >
@@ -1482,7 +1508,7 @@ export default function BulkSenderWorkspace() {
                     value={msg}
                     onChange={(e) =>
                       setMessages((prev) =>
-                        prev.map((m, i) => (i === idx ? e.target.value : m))
+                        prev.map((m, i) => (i === idx ? e.target.value : m)),
                       )
                     }
                     placeholder="Type message variant... Use {{name}} for personalization"
@@ -1634,7 +1660,9 @@ export default function BulkSenderWorkspace() {
                   min={0}
                   max={7200}
                   value={batchPauseSec}
-                  onChange={(e) => setBatchPauseSec(Number(e.target.value) || 0)}
+                  onChange={(e) =>
+                    setBatchPauseSec(Number(e.target.value) || 0)
+                  }
                   className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 focus:border-[#0dbd7f] focus:outline-none dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-100"
                 />
               </div>
@@ -1679,7 +1707,8 @@ export default function BulkSenderWorkspace() {
                 <span className="font-bold text-neutral-900 dark:text-white">
                   ~
                   {Math.ceil(
-                    (recipients.length * ((minDelaySec + maxDelaySec) / 2)) / 60
+                    (recipients.length * ((minDelaySec + maxDelaySec) / 2)) /
+                      60,
                   )}{" "}
                   min
                 </span>
