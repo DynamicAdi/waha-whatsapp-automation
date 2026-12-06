@@ -47,29 +47,5 @@ services:
     volumes:
       - ./waha-sessions:/app/.sessions
 
-  app:
-    build:
-      context: .
-      target: runner
-    container_name: waha_pulse_app
-    restart: unless-stopped
-    ports:
-      - "${APP_PORT:-3000}:3000"
-    environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-waha_admin}:${POSTGRES_PASSWORD:-change_this_pg_password}@postgres:5432/${POSTGRES_DB:-waha_bulk}?schema=public
-      JWT_SECRET: ${JWT_SECRET:-replace-with-a-strong-32-char-random-secret-key}
-      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-ChangeMe123!}
-      ADMIN_NAME: ${ADMIN_NAME:-Workspace Admin}
-      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
-      WAHA_API_URL: http://waha:3000
-      WAHA_API_KEY: ${WAHA_API_KEY:-change_this_waha_api_key}
-      COOKIE_SECURE: ${COOKIE_SECURE:-false}
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-      waha:
-        condition: service_started
-
 volumes:
   pgdata:
