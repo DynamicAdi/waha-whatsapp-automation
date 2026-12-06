@@ -1,51 +1,44 @@
+# Only WAHA runs in Docker. The Next.js app and Postgres run outside Docker.
 services:
-  postgres:
-    image: postgres:17-alpine
-    container_name: waha_postgres
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-waha_admin}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_this_pg_password}
-      POSTGRES_DB: ${POSTGRES_DB:-waha_bulk}
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "pg_isready -U ${POSTGRES_USER:-waha_admin} -d ${POSTGRES_DB:-waha_bulk}",
-        ]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  migrate:
-    build:
-      context: .
-      target: migrator
-    container_name: waha_migrate
-    environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-waha_admin}:${POSTGRES_PASSWORD:-change_this_pg_password}@postgres:5432/${POSTGRES_DB:-waha_bulk}?schema=public
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: "no"
-
   waha:
     image: devlikeapro/waha:latest
     container_name: waha_api
     restart: unless-stopped
     ports:
-      - "${WAHA_PORT:-3001}:3000"
+      # Bound to localhost by default (safe when the Next.js app runs on the same machine).
+      # If the app runs on a different machine, set WAHA_BIND=0.0.0.0 in .env
+      # and protect the port with a firewall / reverse proxy.
+      - "${WAHA_BIND:-127.0.0.1}:${WAHA_PORT:-3090}:3000"
     environment:
+      # --- API auth (send as header: X-Api-Key) ---
       WAHA_API_KEY: ${WAHA_API_KEY:-change_this_waha_api_key}
+
+      # --- Dashboard (http://localhost:3090/dashboard) ---
       WAHA_DASHBOARD_ENABLED: ${WAHA_DASHBOARD_ENABLED:-true}
       WAHA_DASHBOARD_USERNAME: ${WAHA_DASHBOARD_USERNAME:-admin}
       WAHA_DASHBOARD_PASSWORD: ${WAHA_DASHBOARD_PASSWORD:-change_this_dashboard_pass}
+
+      # --- Swagger docs (http://localhost:3090/) ---
+      WHATSAPP_SWAGGER_ENABLED: ${WHATSAPP_SWAGGER_ENABLED:-true}
+      WHATSAPP_SWAGGER_USERNAME: ${WHATSAPP_SWAGGER_USERNAME:-admin}
+      WHATSAPP_SWAGGER_PASSWORD: ${WHATSAPP_SWAGGER_PASSWORD:-change_this_swagger_pass}
+
+      # --- Engine / sessions ---
       WAHA_PRINT_QR: ${WAHA_PRINT_QR:-false}
       WHATSAPP_DEFAULT_ENGINE: ${WHATSAPP_DEFAULT_ENGINE:-WEBJS}
+      # Auto-start previously logged-in sessions after a container restart
+      WHATSAPP_RESTART_ALL_SESSIONS: ${WHATSAPP_RESTART_ALL_SESSIONS:-True}
+
+      # --- Webhooks (optional) ---
+      # Use host.docker.internal to reach your Next.js app running on the host, e.g.
+      # WHATSAPP_HOOK_URL=http://host.docker.internal:3000/api/waha/webhook
+      # WHATSAPP_HOOK_EVENTS=message.any,session.status
+      WHATSAPP_HOOK_URL: ${WHATSAPP_HOOK_URL:-}
+      WHATSAPP_HOOK_EVENTS: ${WHATSAPP_HOOK_EVENTS:-}
+
+      TZ: ${TZ:-Asia/Kolkata}
+    extra_hosts:
+      # Lets the container reach the host on Linux too (already works on Docker Desktop)
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./waha-sessions:/app/.sessions
-
-volumes:
-  pgdata:
