@@ -122,9 +122,16 @@ model Campaign {
   maxDelaySec    Int                 @default(18)
   batchSize      Int                 @default(25)
   batchPauseSec  Int                 @default(60)
-  simulateTyping Boolean             @default(true)
-  verifyNumber   Boolean             @default(false)
-  totalCount     Int                 @default(0)
+  simulateTyping         Boolean             @default(true)
+  verifyNumber           Boolean             @default(false)
+  linkPreview            Boolean             @default(true)
+  mediaUrl               String?
+  mediaData              String?
+  mediaMimeType          String?
+  mediaType              String?
+  mediaFilename          String?
+  skipPreviouslySentDays Int                 @default(0)
+  totalCount             Int                 @default(0)
   sentCount      Int                 @default(0)
   failedCount    Int                 @default(0)
   skippedCount   Int                 @default(0)
@@ -175,6 +182,10 @@ model EmailCampaign {
   batchPauseSec      Int                      @default(90)
   verifyMx           Boolean                  @default(true)
   includeUnsubscribe Boolean                  @default(true)
+  attachmentUrl      String?
+  attachmentData     String?
+  attachmentMimeType String?
+  attachmentFilename String?
   totalCount         Int                      @default(0)
   sentCount          Int                      @default(0)
   failedCount        Int                      @default(0)

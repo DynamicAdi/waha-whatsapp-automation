@@ -236,7 +236,7 @@ export default function AppShell({
           </div>
           <div className="flex min-w-0 flex-1 items-center justify-between gap-1.5">
             <p className="truncate text-sm font-bold tracking-tight text-neutral-900 dark:text-white">
-              WAHA Pulse
+              AriWa
             </p>
             <span className="rounded bg-[#0dbd7f]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#0dbd7f]">
               PRO
@@ -310,7 +310,7 @@ export default function AppShell({
                   <MessageSquareText className="h-4 w-4" />
                 </div>
                 <span className="text-sm font-bold text-neutral-900 dark:text-white">
-                  WAHA Pulse
+                  AriWa
                 </span>
               </div>
               <button

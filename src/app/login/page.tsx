@@ -63,7 +63,7 @@ function LoginForm() {
           </div>
           <div>
             <h1 className="text-lg font-bold tracking-tight text-white">
-              WAHA Pulse
+              AriWa
             </h1>
             <p className="text-xs text-neutral-400">
               Bulk Messaging &amp; Session Control

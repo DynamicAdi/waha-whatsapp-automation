@@ -1,5 +1,6 @@
 /**
- * Phone number normalization, chatId formatting, and message template interpolation.
+ * Phone number normalization, international format validation, chatId formatting,
+ * spintax resolution, and message template interpolation.
  */
 
 export interface ContactInput {
@@ -12,6 +13,25 @@ export interface ContactInput {
 export function cleanCountryCode(code?: string | null): string {
   if (!code) return "";
   return code.replace(/\D/g, "");
+}
+
+/**
+ * Checks whether a raw phone string is explicitly written in international format
+ * (starts with '+' or '00', followed by valid 7..15 digit count).
+ */
+export function isExplicitInternationalPhone(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const compact = trimmed.replace(/[\s().-]/g, "");
+  if (compact.startsWith("+")) {
+    const digits = compact.slice(1);
+    return /^\d{7,15}$/.test(digits);
+  }
+  if (compact.startsWith("00")) {
+    const digits = compact.slice(2);
+    return /^\d{7,15}$/.test(digits);
+  }
+  return false;
 }
 
 /**
@@ -28,14 +48,12 @@ export function normalizePhone(
   const hasExplicitPlus = trimmed.startsWith("+");
   let digits = trimmed.replace(/\D/g, "");
 
-  // Strip leading 00 international exit prefix if provided
   if (digits.startsWith("00") && digits.length > 10) {
     digits = digits.slice(2);
   }
 
   const cc = cleanCountryCode(defaultCountryCode);
   if (!hasExplicitPlus && cc) {
-    // Strip leading trunk '0' (e.g. 09876543210 -> 9876543210) before prepending country code
     if (digits.startsWith("0") && digits.length >= 10) {
       digits = digits.slice(1);
     }
@@ -50,13 +68,52 @@ export function normalizePhone(
   return digits;
 }
 
+/**
+ * Applies an editable international prefix (e.g. "+91") to a phone string
+ * when it lacks an explicit "+" prefix.
+ */
+export function applyInternationalPrefix(
+  raw: string,
+  prefix = "+91"
+): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return trimmed;
+  if (trimmed.startsWith("+")) return trimmed;
+
+  let digits = trimmed.replace(/\D/g, "");
+  if (digits.startsWith("00") && digits.length > 10) {
+    return `+${digits.slice(2)}`;
+  }
+
+  const cc = cleanCountryCode(prefix) || "91";
+  if (digits.startsWith("0") && digits.length >= 10) {
+    digits = digits.slice(1);
+  }
+  if (digits.length <= 10) {
+    return `+${cc}${digits}`;
+  }
+  return `+${digits}`;
+}
+
 export function toChatId(phoneDigits: string): string {
   const clean = phoneDigits.replace(/\D/g, "");
   return `${clean}@c.us`;
 }
 
 /**
- * Replaces {{name}}, {{phone}}, and any custom {{column}} tokens from CSV variables.
+ * Resolves single-brace spintax like {Hi|Hello|Hey} while leaving {{variables}} untouched.
+ */
+export function resolveSpintax(text: string): string {
+  return text.replace(/(?<!\{)\{([^{}]+)\}(?!\})/g, (_, inner: string) => {
+    const options = inner.split("|").map((opt) => opt.trim());
+    if (options.length === 0) return "";
+    return options[Math.floor(Math.random() * options.length)] ?? "";
+  });
+}
+
+/**
+ * Replaces {{name}}, {{phone}}, and any custom {{column}} tokens from CSV variables,
+ * then resolves any {option1|option2} spintax.
  */
 export function interpolateMessage(
   template: string,
@@ -64,7 +121,8 @@ export function interpolateMessage(
     phone: string;
     name?: string | null;
     variables?: Record<string, unknown> | null;
-  }
+  },
+  options: { deterministicPreview?: boolean } = {}
 ): string {
   const lookup: Record<string, string> = {};
 
@@ -80,18 +138,26 @@ export function interpolateMessage(
   lookup["number"] = recipient.phone;
   lookup["name"] = recipient.name?.trim() || lookup["name"] || "";
 
-  return template.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_, key: string) => {
-    const val = lookup[key.toLowerCase()];
-    return val !== undefined ? val : "";
-  });
+  const replaced = template.replace(
+    /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g,
+    (_, key: string) => {
+      const val = lookup[key.toLowerCase()];
+      return val !== undefined ? val : "";
+    }
+  );
+
+  if (options.deterministicPreview) {
+    return replaced.replace(/(?<!\{)\{([^{}]+)\}(?!\})/g, (_, inner: string) => {
+      const choices = inner.split("|").map((o) => o.trim());
+      return choices[0] ?? "";
+    });
+  }
+
+  return resolveSpintax(replaced);
 }
 
 /**
  * Parses manual multiline / comma-separated phone entries.
- * Supports formats like:
- *   +919876543210
- *   919876543210, John Doe
- *   919876543210 | Alice
  */
 export function parseManualNumbers(
   input: string,
@@ -107,7 +173,6 @@ export function parseManualNumbers(
     .filter(Boolean);
 
   for (const line of lines) {
-    // If line has comma without name (e.g. "1234567890, 9876543210"), split if second part looks like a phone
     const pipeParts = line.split("|").map((p) => p.trim());
     if (pipeParts.length >= 2) {
       const normalized = normalizePhone(pipeParts[0], defaultCountryCode);
@@ -128,7 +193,6 @@ export function parseManualNumbers(
 
     const commaParts = line.split(",").map((p) => p.trim());
     if (commaParts.length === 2 && !/^\+?\d[\d\s()-]{6,}$/.test(commaParts[1])) {
-      // Treat as "phone, name"
       const normalized = normalizePhone(commaParts[0], defaultCountryCode);
       if (normalized) {
         if (!seen.has(normalized)) {
@@ -145,8 +209,10 @@ export function parseManualNumbers(
       continue;
     }
 
-    // Otherwise treat each comma/semicolon token as a standalone number
-    const tokens = line.split(/[,;]+/).map((t) => t.trim()).filter(Boolean);
+    const tokens = line
+      .split(/[,;]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
     for (const token of tokens) {
       const normalized = normalizePhone(token, defaultCountryCode);
       if (normalized) {

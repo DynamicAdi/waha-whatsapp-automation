@@ -1,6 +1,6 @@
-# Deployment Guide — WAHA Pulse (Next.js + WAHA API + PostgreSQL)
+# Deployment Guide — AriWa (Next.js + WAHA API + PostgreSQL)
 
-This guide explains step by step how to deploy the **WAHA API**, **PostgreSQL**, and the **Next.js WAHA Pulse app** on a VPS using Docker, point your **domains/DNS** with HTTPS, and connect the Next.js app to WAHA.
+This guide explains step by step how to deploy the **WAHA API**, **PostgreSQL**, and the **Next.js AriWa app** on a VPS using Docker, point your **domains/DNS** with HTTPS, and connect the Next.js app to WAHA.
 
 ---
 
@@ -13,7 +13,7 @@ When deployed with `docker-compose.yml`, four containers work together:
 | `postgres` | `waha_postgres` | PostgreSQL 17 database (users, CSV lists, campaigns, logs) | Internal `5432` |
 | `migrate` | `waha_migrate` | Runs Prisma 7 `npx prisma db push` once and exits | — |
 | `waha` | `waha_api` | WAHA WhatsApp HTTP API (`devlikeapro/waha:latest`) | Host `3001` -> Container `3000` |
-| `app` | `waha_pulse_app` | Next.js 16 WAHA Pulse UI & Campaign Worker | Host `3000` -> Container `3000` |
+| `app` | `waha_pulse_app` | Next.js 16 AriWa UI & Campaign Worker | Host `3000` -> Container `3000` |
 
 > **Important:** Inside Docker, the Next.js container can talk directly to WAHA using the internal address `http://waha:3000`, OR over HTTPS via your domain `https://waha.yourdomain.com` if WAHA runs on a separate server.
 
@@ -46,8 +46,8 @@ When deployed with `docker-compose.yml`, four containers work together:
 
 1. Clone your repository (or upload the project folder via `scp`/`rsync`) onto your VPS:
    ```bash
-   git clone <YOUR_REPO_URL> /opt/waha-pulse
-   cd /opt/waha-pulse
+   git clone <YOUR_REPO_URL> /opt/ariwa
+   cd /opt/ariwa
    ```
 2. Create your production `.env` file from `.env.example`:
    ```bash
@@ -192,7 +192,7 @@ Caddy automatically obtains and renews free Let's Encrypt SSL certificates for b
    ```bash
    apt update && apt install -y nginx certbot python3-certbot-nginx
    ```
-2. Create `/etc/nginx/sites-available/waha-pulse`:
+2. Create `/etc/nginx/sites-available/ariwa`:
    ```nginx
    server {
        listen 80;
@@ -232,7 +232,7 @@ Caddy automatically obtains and renews free Let's Encrypt SSL certificates for b
    ```
 3. Enable the site and test Nginx:
    ```bash
-   ln -s /etc/nginx/sites-available/waha-pulse /etc/nginx/sites-enabled/
+   ln -s /etc/nginx/sites-available/ariwa /etc/nginx/sites-enabled/
    rm -f /etc/nginx/sites-enabled/default
    nginx -t
    systemctl reload nginx
@@ -243,8 +243,8 @@ Caddy automatically obtains and renews free Let's Encrypt SSL certificates for b
    ```
 5. Update `.env` so secure cookies are enabled on HTTPS, and restart the app:
    ```bash
-   sed -i 's/COOKIE_SECURE="false"/COOKIE_SECURE="true"/' /opt/waha-pulse/.env
-   cd /opt/waha-pulse && docker compose up -d app
+   sed -i 's/COOKIE_SECURE="false"/COOKIE_SECURE="true"/' /opt/ariwa/.env
+   cd /opt/ariwa && docker compose up -d app
    ```
 
 ---
@@ -292,7 +292,7 @@ You can also inspect the built-in WAHA Dashboard anytime at `https://waha.yourdo
 
 ### Update the App After Code Changes
 ```bash
-cd /opt/waha-pulse
+cd /opt/ariwa
 git pull
 docker compose up -d --build
 ```
@@ -303,7 +303,7 @@ docker compose up -d --build
 docker exec waha_postgres pg_dump -U waha_admin waha_bulk > backup_$(date +%F).sql
 
 # Backup WAHA WhatsApp session auth files
-tar -czf waha_sessions_$(date +%F).tar.gz /opt/waha-pulse/waha-sessions
+tar -czf waha_sessions_$(date +%F).tar.gz /opt/ariwa/waha-sessions
 ```
 
 ### Troubleshooting

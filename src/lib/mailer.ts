@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import dns from "node:dns/promises";
 import nodemailer, { type Transporter } from "nodemailer";
 import { prisma } from "@/lib/db";
-import { buildCleanEmailHtml } from "@/lib/email";
+import { buildCleanEmailHtml, stripHtmlTags } from "@/lib/email";
 
 export interface SmtpCredentials {
   host: string;
@@ -53,7 +53,7 @@ export async function getUserSmtpConfig(
     secure: false,
     username: "",
     password: "",
-    fromName: "WAHA Pulse",
+    fromName: "AriWa",
     fromEmail: "",
     replyTo: "",
     unsubscribeEmail: "",
@@ -141,6 +141,13 @@ export async function verifyDomainMx(
   }
 }
 
+export interface EmailAttachmentInput {
+  url?: string | null;
+  data?: string | null;
+  contentType?: string | null;
+  filename?: string | null;
+}
+
 export async function sendDeliverableEmail(
   transporter: Transporter,
   creds: SmtpCredentials,
@@ -151,6 +158,7 @@ export async function sendDeliverableEmail(
     bodyText: string;
     contentType: "TEXT" | "HTML" | "MIXED";
     includeUnsubscribe: boolean;
+    attachment?: EmailAttachmentInput | null;
   }
 ): Promise<{ messageId?: string }> {
   const fromDomain = creds.fromEmail.split("@")[1] || "localhost";
@@ -162,7 +170,7 @@ export async function sendDeliverableEmail(
     : params.toEmail;
 
   const headers: Record<string, string> = {
-    "X-Mailer": "WAHA-Pulse-Mailer",
+    "X-Mailer": "AriWa-Mailer",
   };
 
   let unsubscribeFooter: string | undefined;
@@ -184,16 +192,44 @@ export async function sendDeliverableEmail(
       : `If you prefer not to receive these emails, simply reply with "unsubscribe" or email ${mailtoTarget}.`;
   }
 
+  const plainBody = stripHtmlTags(params.bodyText);
   const fullPlainText = unsubscribeFooter
-    ? `${params.bodyText.trim()}\n\n--\n${unsubscribeFooter}`
-    : params.bodyText.trim();
+    ? `${plainBody}\n\n--\n${unsubscribeFooter}`
+    : plainBody;
 
   const html =
     params.contentType === "TEXT"
       ? undefined
-      : params.contentType === "HTML" && /<[a-z][\s\S]*>/i.test(params.bodyText)
-        ? params.bodyText
-        : buildCleanEmailHtml(params.bodyText, unsubscribeFooter);
+      : buildCleanEmailHtml(params.bodyText, unsubscribeFooter);
+
+  const attachments: Array<{
+    filename: string;
+    content?: Buffer;
+    path?: string;
+    contentType?: string;
+  }> = [];
+
+  if (params.attachment?.data && params.attachment.data.trim()) {
+    const raw = params.attachment.data.trim();
+    const commaIdx = raw.indexOf(",");
+    const base64 =
+      raw.startsWith("data:") && commaIdx !== -1
+        ? raw.slice(commaIdx + 1).trim()
+        : raw;
+    attachments.push({
+      filename: params.attachment.filename?.trim() || "attachment",
+      content: Buffer.from(base64, "base64"),
+      contentType: params.attachment.contentType?.trim() || undefined,
+    });
+  } else if (params.attachment?.url && params.attachment.url.trim()) {
+    const url = params.attachment.url.trim();
+    const fallbackName = url.split("?")[0]?.split("/").pop() || "attachment";
+    attachments.push({
+      filename: params.attachment.filename?.trim() || fallbackName,
+      path: url,
+      contentType: params.attachment.contentType?.trim() || undefined,
+    });
+  }
 
   const info = await transporter.sendMail({
     from: fromHeader,
@@ -202,6 +238,7 @@ export async function sendDeliverableEmail(
     subject: params.subject,
     text: fullPlainText,
     html,
+    attachments: attachments.length > 0 ? attachments : undefined,
     messageId: `<${crypto.randomUUID()}@${fromDomain}>`,
     headers,
   });

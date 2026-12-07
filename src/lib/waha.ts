@@ -317,14 +317,161 @@ export async function sendText(
   creds: Pick<WahaCredentials, "baseUrl" | "apiKey">,
   session: string,
   chatId: string,
-  text: string
+  text: string,
+  linkPreview = true
 ): Promise<{ id?: string; [key: string]: unknown }> {
   return wahaFetch<{ id?: string; [key: string]: unknown }>(
     creds,
     "/api/sendText",
     {
       method: "POST",
-      body: JSON.stringify({ session, chatId, text }),
+      body: JSON.stringify({ session, chatId, text, linkPreview }),
     }
+  );
+}
+
+export interface WahaAttachmentInput {
+  url?: string | null;
+  data?: string | null;
+  mimetype?: string | null;
+  filename?: string | null;
+}
+
+export function stripDataUrlPrefix(raw: string): string {
+  const trimmed = raw.trim();
+  const commaIdx = trimmed.indexOf(",");
+  if (trimmed.startsWith("data:") && commaIdx !== -1) {
+    return trimmed.slice(commaIdx + 1).trim();
+  }
+  return trimmed;
+}
+
+function guessMimeAndFilename(
+  urlOrName: string,
+  type: "IMAGE" | "FILE",
+  customMime?: string | null,
+  customFilename?: string | null
+): { mimetype: string; filename: string } {
+  const cleanSource = urlOrName.split("?")[0] || "";
+  const urlBase = cleanSource.split("/").pop() || "";
+  const nameToInspect = customFilename?.trim() || urlBase;
+  const ext = (nameToInspect.split(".").pop() || "").toLowerCase();
+
+  if (type === "IMAGE") {
+    const mime =
+      customMime?.trim() ||
+      (ext === "png"
+        ? "image/png"
+        : ext === "webp"
+          ? "image/webp"
+          : ext === "gif"
+            ? "image/gif"
+            : "image/jpeg");
+    return {
+      mimetype: mime,
+      filename: nameToInspect || `image.${ext || "jpg"}`,
+    };
+  }
+
+  const mime =
+    customMime?.trim() ||
+    (ext === "pdf"
+      ? "application/pdf"
+      : ext === "doc"
+        ? "application/msword"
+        : ext === "docx"
+          ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          : ext === "xls"
+            ? "application/vnd.ms-excel"
+            : ext === "xlsx"
+              ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              : ext === "csv"
+                ? "text/csv"
+                : ext === "txt"
+                  ? "text/plain"
+                  : ext === "zip"
+                    ? "application/zip"
+                    : "application/octet-stream");
+  return {
+    mimetype: mime,
+    filename: nameToInspect || `attachment.${ext || "pdf"}`,
+  };
+}
+
+function buildWahaFilePayload(
+  attachment: WahaAttachmentInput,
+  type: "IMAGE" | "FILE"
+): { mimetype: string; filename: string; url?: string; data?: string } {
+  const meta = guessMimeAndFilename(
+    attachment.url || attachment.filename || "",
+    type,
+    attachment.mimetype,
+    attachment.filename
+  );
+
+  if (attachment.data && attachment.data.trim()) {
+    return {
+      mimetype: meta.mimetype,
+      filename: meta.filename,
+      data: stripDataUrlPrefix(attachment.data),
+    };
+  }
+
+  if (attachment.url && attachment.url.trim()) {
+    return {
+      mimetype: meta.mimetype,
+      filename: meta.filename,
+      url: attachment.url.trim(),
+    };
+  }
+
+  throw new WahaApiError("Attachment requires either a file upload or URL.", 400);
+}
+
+export async function sendImage(
+  creds: Pick<WahaCredentials, "baseUrl" | "apiKey">,
+  session: string,
+  chatId: string,
+  attachment: WahaAttachmentInput,
+  caption?: string
+): Promise<{ id?: string; [key: string]: unknown }> {
+  const file = buildWahaFilePayload(attachment, "IMAGE");
+  return wahaFetch<{ id?: string; [key: string]: unknown }>(
+    creds,
+    "/api/sendImage",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        session,
+        chatId,
+        file,
+        caption: caption || "",
+      }),
+    },
+    30000
+  );
+}
+
+export async function sendFile(
+  creds: Pick<WahaCredentials, "baseUrl" | "apiKey">,
+  session: string,
+  chatId: string,
+  attachment: WahaAttachmentInput,
+  caption?: string
+): Promise<{ id?: string; [key: string]: unknown }> {
+  const file = buildWahaFilePayload(attachment, "FILE");
+  return wahaFetch<{ id?: string; [key: string]: unknown }>(
+    creds,
+    "/api/sendFile",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        session,
+        chatId,
+        file,
+        caption: caption || "",
+      }),
+    },
+    30000
   );
 }

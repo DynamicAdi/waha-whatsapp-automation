@@ -230,9 +230,9 @@ export async function POST(request: Request) {
     if (testRecipient) {
       const sent = await sendDeliverableEmail(transporter, creds, {
         toEmail: testRecipient,
-        subject: "SMTP Deliverability Test — WAHA Pulse",
+        subject: "SMTP Deliverability Test — AriWa",
         bodyText:
-          "Hello,\n\nYour SMTP relay is authenticated and sending properly via Nodemailer with TLS, aligned From/Reply-To headers, and List-Unsubscribe support.\n\nBest regards,\nWAHA Pulse",
+          "Hello,\n\nYour SMTP relay is authenticated and sending properly via Nodemailer with TLS, aligned From/Reply-To headers, and List-Unsubscribe support.\n\nBest regards,\nAriWa",
         contentType: "MIXED",
         includeUnsubscribe: true,
       });

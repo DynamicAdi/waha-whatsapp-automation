@@ -3,6 +3,8 @@ import { interpolateMessage, toChatId } from "@/lib/phone";
 import {
   checkNumberExists,
   getUserWahaCredentials,
+  sendFile,
+  sendImage,
   sendText,
   startTyping,
   stopTyping,
@@ -188,6 +190,41 @@ async function runCampaignLoop(
 
       let targetChatId = toChatId(recipient.phone);
 
+      // Optional Anti-Spam Re-Contact Guard: skip if already messaged within N days
+      if (campaign.skipPreviouslySentDays > 0) {
+        const cutoff = new Date(
+          Date.now() - campaign.skipPreviouslySentDays * 24 * 60 * 60 * 1000
+        );
+        const recent = await prisma.campaignRecipient.findFirst({
+          where: {
+            campaignId: { not: campaignId },
+            campaign: { userId },
+            phone: recipient.phone,
+            status: "SENT",
+            sentAt: { gte: cutoff },
+          },
+          select: { id: true },
+        });
+        if (recent) {
+          await prisma.$transaction([
+            prisma.campaignRecipient.update({
+              where: { id: recipient.id },
+              data: {
+                status: "SKIPPED",
+                templateIndex,
+                messageUsed: renderedText,
+                errorMessage: `Already messaged within last ${campaign.skipPreviouslySentDays} day(s)`,
+              },
+            }),
+            prisma.campaign.update({
+              where: { id: campaignId },
+              data: { skippedCount: { increment: 1 } },
+            }),
+          ]);
+          continue;
+        }
+      }
+
       // Optional WhatsApp number registration check
       if (campaign.verifyNumber) {
         state.action = "VERIFYING";
@@ -235,15 +272,40 @@ async function runCampaignLoop(
         }
       }
 
-      // Send via WAHA
+      // Send via WAHA (Media attachment or Text)
       state.action = "SENDING";
       try {
-        const res = await sendText(
-          creds,
-          campaign.wahaSession,
-          targetChatId,
-          renderedText
-        );
+        const hasMedia = Boolean(campaign.mediaUrl || campaign.mediaData);
+        const attachmentPayload = {
+          url: campaign.mediaUrl,
+          data: campaign.mediaData,
+          mimetype: campaign.mediaMimeType,
+          filename: campaign.mediaFilename,
+        };
+        const res =
+          hasMedia && campaign.mediaType === "IMAGE"
+            ? await sendImage(
+                creds,
+                campaign.wahaSession,
+                targetChatId,
+                attachmentPayload,
+                renderedText
+              )
+            : hasMedia && campaign.mediaType === "FILE"
+              ? await sendFile(
+                  creds,
+                  campaign.wahaSession,
+                  targetChatId,
+                  attachmentPayload,
+                  renderedText
+                )
+              : await sendText(
+                  creds,
+                  campaign.wahaSession,
+                  targetChatId,
+                  renderedText,
+                  campaign.linkPreview
+                );
         const wahaMessageId =
           res && typeof res.id === "string" ? res.id : null;
 

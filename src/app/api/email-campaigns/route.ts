@@ -20,6 +20,7 @@ export async function GET() {
   const campaigns = await prisma.emailCampaign.findMany({
     where: { userId: user.userId },
     orderBy: { createdAt: "desc" },
+    omit: { attachmentData: true },
     include: {
       contactList: {
         select: { id: true, name: true, fileName: true, sourceType: true },
@@ -93,6 +94,24 @@ export async function POST(request: Request) {
     );
     const verifyMx = body.verifyMx !== false;
     const includeUnsubscribe = body.includeUnsubscribe !== false;
+    const attachmentUrl =
+      typeof body.attachmentUrl === "string" && body.attachmentUrl.trim()
+        ? body.attachmentUrl.trim()
+        : null;
+    const attachmentData =
+      typeof body.attachmentData === "string" && body.attachmentData.trim()
+        ? body.attachmentData.trim()
+        : null;
+    const attachmentMimeType =
+      typeof body.attachmentMimeType === "string" &&
+      body.attachmentMimeType.trim()
+        ? body.attachmentMimeType.trim()
+        : null;
+    const attachmentFilename =
+      typeof body.attachmentFilename === "string" &&
+      body.attachmentFilename.trim()
+        ? body.attachmentFilename.trim()
+        : null;
     const startNow = body.startNow !== false;
 
     let contactListId: string | null =
@@ -237,11 +256,16 @@ export async function POST(request: Request) {
         batchPauseSec,
         verifyMx,
         includeUnsubscribe,
+        attachmentUrl,
+        attachmentData,
+        attachmentMimeType,
+        attachmentFilename,
         totalCount: recipientsToCreate.length,
         recipients: {
           create: recipientsToCreate,
         },
       },
+      omit: { attachmentData: true },
       include: {
         contactList: {
           select: { id: true, name: true, fileName: true, sourceType: true },
@@ -261,6 +285,7 @@ export async function POST(request: Request) {
 
     const updated = await prisma.emailCampaign.findUnique({
       where: { id: campaign.id },
+      omit: { attachmentData: true },
       include: {
         contactList: {
           select: { id: true, name: true, fileName: true, sourceType: true },

@@ -21,6 +21,7 @@ export async function GET() {
   const campaigns = await prisma.campaign.findMany({
     where: { userId: user.userId },
     orderBy: { createdAt: "desc" },
+    omit: { mediaData: true },
     include: {
       contactList: {
         select: { id: true, name: true, fileName: true, sourceType: true },
@@ -85,6 +86,34 @@ export async function POST(request: Request) {
     );
     const simulateTyping = body.simulateTyping !== false;
     const verifyNumber = body.verifyNumber === true;
+    const linkPreview = body.linkPreview !== false;
+    const mediaUrl =
+      typeof body.mediaUrl === "string" && body.mediaUrl.trim()
+        ? body.mediaUrl.trim()
+        : null;
+    const mediaData =
+      typeof body.mediaData === "string" && body.mediaData.trim()
+        ? body.mediaData.trim()
+        : null;
+    const mediaMimeType =
+      typeof body.mediaMimeType === "string" && body.mediaMimeType.trim()
+        ? body.mediaMimeType.trim()
+        : null;
+    const hasMedia = Boolean(mediaUrl || mediaData);
+    const mediaType =
+      hasMedia && (body.mediaType === "IMAGE" || body.mediaType === "FILE")
+        ? body.mediaType
+        : hasMedia
+          ? "IMAGE"
+          : null;
+    const mediaFilename =
+      typeof body.mediaFilename === "string" && body.mediaFilename.trim()
+        ? body.mediaFilename.trim()
+        : null;
+    const skipPreviouslySentDays = Math.max(
+      0,
+      Math.min(3650, Number(body.skipPreviouslySentDays ?? 0) || 0)
+    );
     const startNow = body.startNow !== false;
 
     const creds = await getUserWahaCredentials(user.userId);
@@ -230,11 +259,19 @@ export async function POST(request: Request) {
         batchPauseSec,
         simulateTyping,
         verifyNumber,
+        linkPreview,
+        mediaUrl,
+        mediaData,
+        mediaMimeType,
+        mediaType,
+        mediaFilename,
+        skipPreviouslySentDays,
         totalCount: recipientsToCreate.length,
         recipients: {
           create: recipientsToCreate,
         },
       },
+      omit: { mediaData: true },
       include: {
         contactList: {
           select: { id: true, name: true, fileName: true, sourceType: true },
@@ -248,6 +285,7 @@ export async function POST(request: Request) {
 
     const updated = await prisma.campaign.findUnique({
       where: { id: campaign.id },
+      omit: { mediaData: true },
       include: {
         contactList: {
           select: { id: true, name: true, fileName: true, sourceType: true },

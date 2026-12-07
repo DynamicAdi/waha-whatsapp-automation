@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "WAHA Pulse — Bulk WhatsApp & Session Manager",
+  title: "AriWa — WhatsApp & Email Automation",
   description:
-    "Self-hosted WhatsApp bulk messaging, rotation templates, anti-ban delays, and WAHA session management.",
+    "Self-hosted WhatsApp & Email bulk messaging, rotation templates, anti-ban delays, and WAHA session management.",
 };
 
 export default function RootLayout({

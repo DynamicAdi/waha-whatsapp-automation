@@ -6,15 +6,20 @@ import Papa from "papaparse";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Bold,
   Check,
   CheckCircle2,
   Clock,
+  Code,
+  Copy,
   Download,
   FileSpreadsheet,
+  Italic,
   ListPlus,
   Pause,
   Play,
   Plus,
+  Quote,
   RefreshCw,
   Send,
   ShieldAlert,
@@ -22,17 +27,25 @@ import {
   Smartphone,
   Sparkles,
   Square,
+  Strikethrough,
   Trash2,
   Upload,
   UserPlus,
+  Wand2,
   X,
 } from "lucide-react";
+import AttachmentPicker, {
+  EMPTY_ATTACHMENT,
+  type AttachmentValue,
+} from "@/components/AttachmentPicker";
+import WhatsAppPreview from "@/components/WhatsAppPreview";
 import {
+  applyInternationalPrefix,
   interpolateMessage,
+  isExplicitInternationalPhone,
   normalizePhone,
   parseManualNumbers,
 } from "@/lib/phone";
-import IndianPhoneInput from "./PhoneNo";
 
 interface WahaSession {
   name: string;
@@ -47,6 +60,13 @@ interface QueuedRecipient {
   source: "CSV" | "MANUAL";
 }
 
+interface CsvValidationIssue {
+  rowNumber: number;
+  rawValue: string;
+  suggestion: string;
+  reason: string;
+}
+
 interface SavedContactList {
   id: string;
   name: string;
@@ -54,17 +74,6 @@ interface SavedContactList {
   fileName?: string | null;
   totalContacts: number;
   createdAt: string;
-}
-
-interface CampaignRecipientLog {
-  id: string;
-  phone: string;
-  name?: string | null;
-  status: "PENDING" | "SENT" | "FAILED" | "SKIPPED";
-  messageUsed?: string | null;
-  templateIndex?: number | null;
-  errorMessage?: string | null;
-  sentAt?: string | null;
 }
 
 interface ActiveCampaign {
@@ -76,7 +85,6 @@ interface ActiveCampaign {
   sentCount: number;
   failedCount: number;
   skippedCount: number;
-  recipients?: CampaignRecipientLog[];
   liveState?: {
     active: boolean;
     action: string;
@@ -133,13 +141,7 @@ function guessPhoneColumn(headers: string[]): string {
 }
 
 function guessNameColumn(headers: string[]): string {
-  const candidates = [
-    "name",
-    "full_name",
-    "fullname",
-    "first_name",
-    "customer",
-  ];
+  const candidates = ["name", "full_name", "fullname", "first_name", "customer"];
   const lower = headers.map((h) => h.toLowerCase().trim());
   for (const c of candidates) {
     const idx = lower.findIndex((h) => h === c || h.includes(c));
@@ -158,35 +160,57 @@ export default function BulkSenderWorkspace() {
   const [wahaError, setWahaError] = useState<string | null>(null);
   const [loadingSessions, setLoadingSessions] = useState(true);
 
-  const [audienceTab, setAudienceTab] = useState<"csv" | "manual" | "saved">(
-    "csv",
-  );
+  const [audienceTab, setAudienceTab] = useState<"csv" | "manual" | "saved">("csv");
   const [recipients, setRecipients] = useState<QueuedRecipient[]>([]);
   const [csvFileName, setCsvFileName] = useState<string | null>(null);
   const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
   const [csvRawRows, setCsvRawRows] = useState<Record<string, string>[]>([]);
   const [phoneCol, setPhoneCol] = useState("");
   const [nameCol, setNameCol] = useState("");
+  const [csvIssues, setCsvIssues] = useState<CsvValidationIssue[]>([]);
+  const [csvFixPrefix, setCsvFixPrefix] = useState("+91");
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
   const [savedLists, setSavedLists] = useState<SavedContactList[]>([]);
 
+  // Manual Entry State (editable +91 prefix)
+  const [manualPrefix, setManualPrefix] = useState("+91");
   const [quickPhone, setQuickPhone] = useState("");
   const [quickName, setQuickName] = useState("");
   const [bulkManualText, setBulkManualText] = useState("");
   const [manualFeedback, setManualFeedback] = useState<string | null>(null);
 
+  // Message Rotation & WhatsApp Markdown
   const [campaignName, setCampaignName] = useState(
-    () => `Bulk Blast ${new Date().toLocaleDateString()}`,
+    () => `Bulk Blast ${new Date().toLocaleDateString()}`
   );
   const [messages, setMessages] = useState<string[]>([
-    "Hi {{name}}, hope you are doing great! Wanted to share a quick update with you.",
-    "Hello {{name}}, reaching out with our latest update. Let us know if you have any questions!",
+    "*Hi {{name}}*, {hope you are doing great|hope your week is going well}! Wanted to share a quick update with you.",
+    "Hello {{name}}, reaching out with our _latest update_. Let us know if you have any questions!",
   ]);
   const [activeMsgIndex, setActiveMsgIndex] = useState(0);
   const [rotationMode, setRotationMode] = useState<"ROUND_ROBIN" | "RANDOM">(
-    "ROUND_ROBIN",
+    "ROUND_ROBIN"
   );
+  const [mdActive, setMdActive] = useState({
+    bold: false,
+    italic: false,
+    strike: false,
+    code: false,
+    quote: false,
+  });
+  const activeTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
+  // Useful WhatsApp Automation Extras
+  const [attachment, setAttachment] =
+    useState<AttachmentValue>(EMPTY_ATTACHMENT);
+  const [linkPreview, setLinkPreview] = useState(true);
+  const [skipPreviouslySentDays, setSkipPreviouslySentDays] = useState(0);
+
+  // Single Test Send
+  const [testPhone, setTestPhone] = useState("");
+  const [sendingTest, setSendingTest] = useState(false);
+
+  // Anti-Ban Delay & Safety Controls
   const [minDelaySec, setMinDelaySec] = useState(8);
   const [maxDelaySec, setMaxDelaySec] = useState(18);
   const [batchSize, setBatchSize] = useState(25);
@@ -198,9 +222,7 @@ export default function BulkSenderWorkspace() {
   const [savingList, setSavingList] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
-  const [activeCampaign, setActiveCampaign] = useState<ActiveCampaign | null>(
-    null,
-  );
+  const [activeCampaign, setActiveCampaign] = useState<ActiveCampaign | null>(null);
   const [countdownSec, setCountdownSec] = useState<number>(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -211,7 +233,7 @@ export default function BulkSenderWorkspace() {
         p.minDelaySec === minDelaySec &&
         p.maxDelaySec === maxDelaySec &&
         p.batchSize === batchSize &&
-        p.batchPauseSec === batchPauseSec,
+        p.batchPauseSec === batchPauseSec
     );
     return found?.id ?? "custom";
   }, [minDelaySec, maxDelaySec, batchSize, batchPauseSec]);
@@ -245,7 +267,12 @@ export default function BulkSenderWorkspace() {
 
       if (cfgRes.ok) {
         const cfgData = await cfgRes.json();
-        setDefaultCountryCode(cfgData.config?.defaultCountryCode || "");
+        const cc = cfgData.config?.defaultCountryCode || "";
+        setDefaultCountryCode(cc);
+        if (cc) {
+          setManualPrefix(`+${cc}`);
+          setCsvFixPrefix(`+${cc}`);
+        }
       }
 
       if (sessRes.ok) {
@@ -275,7 +302,7 @@ export default function BulkSenderWorkspace() {
         const campsData = await campsRes.json();
         const campaigns: ActiveCampaign[] = campsData.campaigns || [];
         const runningOrPaused = campaigns.find(
-          (c) => c.status === "RUNNING" || c.status === "PAUSED",
+          (c) => c.status === "RUNNING" || c.status === "PAUSED"
         );
         if (runningOrPaused) {
           const detailRes = await fetch(`/api/campaigns/${runningOrPaused.id}`);
@@ -299,7 +326,7 @@ export default function BulkSenderWorkspace() {
     return () => clearTimeout(t);
   }, [loadInitialData]);
 
-  const loadSavedList = useCallback(async (id: string) => {
+  async function loadSavedList(id: string) {
     try {
       const res = await fetch(`/api/contacts/${id}`);
       if (!res.ok) return;
@@ -318,11 +345,12 @@ export default function BulkSenderWorkspace() {
           variables:
             c.variables && typeof c.variables === "object" ? c.variables : {},
           source: c.source === "MANUAL" ? "MANUAL" : "CSV",
-        }),
+        })
       );
       setRecipients(loaded);
       setSelectedListId(list.id);
       setCsvFileName(list.fileName || list.name);
+      setCsvIssues([]);
       if (Array.isArray(list.rawCsvHeader)) {
         setCsvHeaders(list.rawCsvHeader);
       }
@@ -330,15 +358,48 @@ export default function BulkSenderWorkspace() {
     } catch {
       setErrorBanner("Failed to load selected contact list.");
     }
-  }, []);
+  }
 
   useEffect(() => {
     if (!initialListId) return;
-    const t = setTimeout(() => {
-      void loadSavedList(initialListId);
-    }, 0);
-    return () => clearTimeout(t);
-  }, [initialListId, loadSavedList]);
+    let active = true;
+    fetch(`/api/contacts/${initialListId}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.contactList) return;
+        const list = data.contactList;
+        const loaded: QueuedRecipient[] = (list.contacts || []).map(
+          (c: {
+            phone: string;
+            name?: string | null;
+            variables?: Record<string, string> | null;
+            source?: string;
+          }) => ({
+            phone: c.phone,
+            name: c.name,
+            variables:
+              c.variables && typeof c.variables === "object"
+                ? c.variables
+                : {},
+            source: c.source === "MANUAL" ? "MANUAL" : "CSV",
+          })
+        );
+        setRecipients(loaded);
+        setSelectedListId(list.id);
+        setCsvFileName(list.fileName || list.name);
+        setCsvIssues([]);
+        if (Array.isArray(list.rawCsvHeader)) {
+          setCsvHeaders(list.rawCsvHeader);
+        }
+        setSuccessBanner(`Loaded ${loaded.length} contacts from "${list.name}".`);
+      })
+      .catch(() => {
+        if (active) setErrorBanner("Failed to load selected contact list.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [initialListId]);
 
   const activeCampaignId = activeCampaign?.id;
   const activeCampaignStatus = activeCampaign?.status;
@@ -369,7 +430,7 @@ export default function BulkSenderWorkspace() {
     const tick = () => {
       const diff = Math.max(
         0,
-        Math.ceil((activeNextSendAt - Date.now()) / 1000),
+        Math.ceil((activeNextSendAt - Date.now()) / 1000)
       );
       setCountdownSec(diff);
     };
@@ -381,44 +442,100 @@ export default function BulkSenderWorkspace() {
     };
   }, [activeNextSendAt, activeCampaignStatus]);
 
-  const applyCsvMapping = useCallback(
-    (
-      rows: Record<string, string>[],
-      pCol: string,
-      nCol: string,
-      cc: string,
-    ) => {
+  /**
+   * Validates CSV rows for strict international format (+...).
+   * Does NOT load any CSV rows into the queue if even one number lacks international format!
+   */
+  function validateAndLoadCsv(
+    rows: Record<string, string>[],
+    pCol: string,
+    nCol: string,
+    fileNameForDisplay: string
+  ) {
       if (!pCol || rows.length === 0) return;
+      const issues: CsvValidationIssue[] = [];
+      const candidateMapped: QueuedRecipient[] = [];
+
+      rows.forEach((row, idx) => {
+        const rawPhone = String(row[pCol] ?? "").trim();
+        if (!rawPhone) {
+          issues.push({
+            rowNumber: idx + 2,
+            rawValue: "(empty)",
+            suggestion: "Remove empty row or add +91...",
+            reason: "Phone number cell is empty",
+          });
+          return;
+        }
+
+        if (!isExplicitInternationalPhone(rawPhone)) {
+          const suggested = applyInternationalPrefix(rawPhone, csvFixPrefix);
+          issues.push({
+            rowNumber: idx + 2,
+            rawValue: rawPhone,
+            suggestion: suggested,
+            reason:
+              "Missing international format (+country code). Example: +919876543210",
+          });
+          return;
+        }
+
+        const normalized = normalizePhone(rawPhone, "");
+        if (!normalized) {
+          issues.push({
+            rowNumber: idx + 2,
+            rawValue: rawPhone,
+            suggestion: applyInternationalPrefix(rawPhone, csvFixPrefix),
+            reason: "Invalid digit length (expected 7–15 digits after +)",
+          });
+          return;
+        }
+
+        const vars: Record<string, string> = {};
+        for (const [k, v] of Object.entries(row)) {
+          if (v !== undefined && v !== null && String(v).trim() !== "") {
+            vars[k.trim()] = String(v).trim();
+          }
+        }
+
+        candidateMapped.push({
+          phone: normalized,
+          name: nCol && row[nCol] ? String(row[nCol]).trim() : null,
+          variables: vars,
+          source: "CSV",
+        });
+      });
+
+      if (issues.length > 0) {
+        setCsvIssues(issues);
+        setCsvFileName(null);
+        // Do NOT upload/queue CSV rows until resolved; keep only manual rows
+        setRecipients((prev) => prev.filter((r) => r.source === "MANUAL"));
+        setErrorBanner(
+          `CSV upload blocked: ${issues.length} row(s) do not use international format (+country code). Resolve them below or apply +91.`
+        );
+        return;
+      }
+
+      setCsvIssues([]);
+      setErrorBanner(null);
+      setCsvFileName(fileNameForDisplay);
       setRecipients((prev) => {
         const manualOnly = prev.filter((r) => r.source === "MANUAL");
         const seen = new Set(manualOnly.map((r) => r.phone));
-        const csvMapped: QueuedRecipient[] = [];
-
-        for (const row of rows) {
-          const rawPhone = String(row[pCol] ?? "");
-          const normalized = normalizePhone(rawPhone, cc);
-          if (!normalized || seen.has(normalized)) continue;
-          seen.add(normalized);
-
-          const vars: Record<string, string> = {};
-          for (const [k, v] of Object.entries(row)) {
-            if (v !== undefined && v !== null && String(v).trim() !== "") {
-              vars[k.trim()] = String(v).trim();
-            }
+        const uniqueCsv: QueuedRecipient[] = [];
+        for (const item of candidateMapped) {
+          if (!seen.has(item.phone)) {
+            seen.add(item.phone);
+            uniqueCsv.push(item);
           }
-
-          csvMapped.push({
-            phone: normalized,
-            name: nCol && row[nCol] ? String(row[nCol]).trim() : null,
-            variables: vars,
-            source: "CSV",
-          });
         }
-        return [...csvMapped, ...manualOnly];
+        return [...uniqueCsv, ...manualOnly];
       });
-    },
-    [],
-  );
+      setSuccessBanner(
+        `CSV validated! Loaded ${candidateMapped.length} international numbers from "${fileNameForDisplay}".`
+      );
+  }
 
   function handleCsvFile(file: File) {
     setErrorBanner(null);
@@ -437,12 +554,11 @@ export default function BulkSenderWorkspace() {
         }
         const guessedPhone = guessPhoneColumn(headers);
         const guessedName = guessNameColumn(headers);
-        setCsvFileName(file.name);
         setCsvHeaders(headers);
         setCsvRawRows(rows);
         setPhoneCol(guessedPhone);
         setNameCol(guessedName);
-        applyCsvMapping(rows, guessedPhone, guessedName, defaultCountryCode);
+        validateAndLoadCsv(rows, guessedPhone, guessedName, file.name);
       },
       error: (err) => {
         setErrorBanner(`CSV parse error: ${err.message}`);
@@ -450,17 +566,50 @@ export default function BulkSenderWorkspace() {
     });
   }
 
+  function handleResolveCsvWithPrefix() {
+    if (!phoneCol || csvRawRows.length === 0) return;
+    const fixedRows = csvRawRows.map((row) => {
+      const raw = String(row[phoneCol] ?? "").trim();
+      if (!raw || isExplicitInternationalPhone(raw)) return row;
+      return {
+        ...row,
+        [phoneCol]: applyInternationalPrefix(raw, csvFixPrefix),
+      };
+    });
+    setCsvRawRows(fixedRows);
+    validateAndLoadCsv(
+      fixedRows,
+      phoneCol,
+      nameCol,
+      csvFileName || "resolved-contacts.csv"
+    );
+  }
+
   function handleAddQuickManual() {
     setManualFeedback(null);
-    const normalized = normalizePhone(quickPhone, defaultCountryCode);
+    const trimmed = quickPhone.trim();
+    if (!trimmed) {
+      setManualFeedback("Enter a phone number first.");
+      return;
+    }
+
+    const withPrefix = trimmed.startsWith("+")
+      ? trimmed
+      : manualPrefix.trim()
+        ? applyInternationalPrefix(trimmed, manualPrefix)
+        : trimmed;
+
+    const normalized = normalizePhone(withPrefix, "");
     if (!normalized) {
-      setManualFeedback("Enter a valid 7-15 digit WhatsApp number.");
+      setManualFeedback(
+        "Enter a valid 7-15 digit WhatsApp number (with country code)."
+      );
       return;
     }
     setSelectedListId(null);
     setRecipients((prev) => {
       if (prev.some((r) => r.phone === normalized)) {
-        setManualFeedback(`Number ${normalized} is already in the queue.`);
+        setManualFeedback(`Number +${normalized} is already in the queue.`);
         return prev;
       }
       return [
@@ -480,13 +629,13 @@ export default function BulkSenderWorkspace() {
     setManualFeedback(null);
     const { valid, invalid } = parseManualNumbers(
       bulkManualText,
-      defaultCountryCode,
+      manualPrefix.replace(/\D/g, "")
     );
     if (valid.length === 0) {
       setManualFeedback(
         invalid.length > 0
           ? `No valid numbers found (${invalid.length} invalid lines).`
-          : "Paste one or more phone numbers first.",
+          : "Paste one or more phone numbers first."
       );
       return;
     }
@@ -512,7 +661,7 @@ export default function BulkSenderWorkspace() {
     setManualFeedback(
       `Added ${addedCount} unique numbers.${
         invalid.length > 0 ? ` Skipped ${invalid.length} invalid entries.` : ""
-      }`,
+      }`
     );
   }
 
@@ -521,13 +670,93 @@ export default function BulkSenderWorkspace() {
     setRecipients((prev) => prev.filter((r) => r.phone !== phone));
   }
 
+  const safeActiveIndex = Math.min(
+    activeMsgIndex,
+    Math.max(0, messages.length - 1)
+  );
+  const activeMessageText = messages[safeActiveIndex] ?? "";
+
+  function syncWhatsAppMdState(el: HTMLTextAreaElement | null) {
+    if (!el) return;
+    const text = el.value;
+    const pos = el.selectionStart ?? 0;
+    const endPos = el.selectionEnd ?? pos;
+    const lineStart = text.lastIndexOf("\n", pos - 1) + 1;
+    const lineEndIdx = text.indexOf("\n", endPos);
+    const lineEnd = lineEndIdx === -1 ? text.length : lineEndIdx;
+    const currentLine = text.slice(lineStart, lineEnd);
+
+    const isWrapped = (token: string) => {
+      const len = token.length;
+      if (pos !== endPos) {
+        const sel = text.slice(pos, endPos);
+        if (sel.startsWith(token) && sel.endsWith(token)) return true;
+        if (
+          pos >= len &&
+          text.slice(pos - len, pos) === token &&
+          text.slice(endPos, endPos + len) === token
+        ) {
+          return true;
+        }
+      }
+      const before = currentLine.slice(0, pos - lineStart);
+      const after = currentLine.slice(endPos - lineStart);
+      const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const countBefore = (before.match(new RegExp(escaped, "g")) || []).length;
+      const countAfter = (after.match(new RegExp(escaped, "g")) || []).length;
+      return countBefore % 2 === 1 && countAfter >= 1;
+    };
+
+    setMdActive({
+      bold: isWrapped("*"),
+      italic: isWrapped("_"),
+      strike: isWrapped("~"),
+      code: isWrapped("```"),
+      quote: currentLine.startsWith("> "),
+    });
+  }
+
+  function applyMarkdownToVariant(
+    idx: number,
+    before: string,
+    after: string,
+    placeholder: string
+  ) {
+    const el = activeTextareaRef.current;
+    const current = messages[idx] || "";
+    if (!el) {
+      setMessages((prev) =>
+        prev.map((m, i) =>
+          i === idx ? `${m}${before}${placeholder}${after}` : m
+        )
+      );
+      return;
+    }
+
+    const start = el.selectionStart ?? current.length;
+    const end = el.selectionEnd ?? current.length;
+    const selected = current.slice(start, end) || placeholder;
+    const updated =
+      current.slice(0, start) + before + selected + after + current.slice(end);
+
+    setMessages((prev) => prev.map((m, i) => (i === idx ? updated : m)));
+    setTimeout(() => {
+      el.focus();
+      const cursorPos = start + before.length + selected.length + after.length;
+      el.setSelectionRange(cursorPos, cursorPos);
+      syncWhatsAppMdState(el);
+    }, 0);
+  }
+
   function insertVariableToken(token: string) {
-    const idx = Math.min(activeMsgIndex, messages.length - 1);
-    setMessages((prev) =>
-      prev.map((m, i) =>
-        i === idx ? `${m}${m.endsWith(" ") || !m ? "" : " "}{{${token}}}` : m,
-      ),
-    );
+    applyMarkdownToVariant(safeActiveIndex, "{{", "}}", token);
+  }
+
+  function duplicateActiveVariant() {
+    const copyText = messages[safeActiveIndex] || "";
+    const nextIdx = messages.length;
+    setMessages((prev) => [...prev, copyText]);
+    setActiveMsgIndex(nextIdx);
   }
 
   async function handleSaveAudienceOnly() {
@@ -566,7 +795,7 @@ export default function BulkSenderWorkspace() {
       setSavedLists((prev) => [data.contactList, ...prev]);
       setSelectedListId(data.contactList.id);
       setSuccessBanner(
-        `Saved "${data.contactList.name}" (${data.contactList.totalContacts} contacts) to PostgreSQL.`,
+        `Saved "${data.contactList.name}" (${data.contactList.totalContacts} contacts) to PostgreSQL.`
       );
     } catch {
       setErrorBanner("Failed to save contact list.");
@@ -575,9 +804,78 @@ export default function BulkSenderWorkspace() {
     }
   }
 
+  async function handleSendTestMessage() {
+    setErrorBanner(null);
+    setSuccessBanner(null);
+    const firstMsg = messages.find((m) => m.trim()) || "";
+    const hasAttachment =
+      attachment.enabled &&
+      Boolean(
+        attachment.source === "UPLOAD"
+          ? attachment.data.trim()
+          : attachment.url.trim()
+      );
+    if (!firstMsg && !hasAttachment) {
+      setErrorBanner("Write a message or attach media before sending a test.");
+      return;
+    }
+    if (!testPhone.trim()) {
+      setErrorBanner("Enter your WhatsApp phone number to receive the test.");
+      return;
+    }
+
+    setSendingTest(true);
+    try {
+      const res = await fetch("/api/waha/send-test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          session: selectedSession,
+          phone: testPhone,
+          name: recipients[0]?.name || "Test User",
+          variables: recipients[0]?.variables,
+          text: firstMsg,
+          mediaUrl:
+            hasAttachment && attachment.source === "URL"
+              ? attachment.url.trim()
+              : null,
+          mediaData:
+            hasAttachment && attachment.source === "UPLOAD"
+              ? attachment.data
+              : null,
+          mediaMimeType: hasAttachment ? attachment.mimeType || null : null,
+          mediaType: hasAttachment ? attachment.mediaType : null,
+          mediaFilename: hasAttachment
+            ? attachment.filename.trim() || null
+            : null,
+          linkPreview,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorBanner(data.error || "Failed to send test WhatsApp message.");
+        return;
+      }
+      setSuccessBanner(
+        `Test WhatsApp message sent via "${selectedSession}" to ${testPhone}!`
+      );
+    } catch {
+      setErrorBanner("Network error sending test message.");
+    } finally {
+      setSendingTest(false);
+    }
+  }
+
   async function handleLaunchCampaign(startNow: boolean) {
     setErrorBanner(null);
     setSuccessBanner(null);
+
+    if (csvIssues.length > 0) {
+      setErrorBanner(
+        "Resolve the CSV international format errors before launching."
+      );
+      return;
+    }
 
     const cleanMessages = messages.map((m) => m.trim()).filter(Boolean);
     if (cleanMessages.length === 0) {
@@ -588,11 +886,24 @@ export default function BulkSenderWorkspace() {
       setErrorBanner("Add at least one recipient via CSV or Manual entry.");
       return;
     }
+    const hasAttachment =
+      attachment.enabled &&
+      Boolean(
+        attachment.source === "UPLOAD"
+          ? attachment.data.trim()
+          : attachment.url.trim()
+      );
+    if (attachment.enabled && !hasAttachment) {
+      setErrorBanner(
+        "Upload a file, enter a Media URL, or disable the attachment."
+      );
+      return;
+    }
 
     const activeSess = sessions.find((s) => s.name === selectedSession);
     if (startNow && activeSess && activeSess.status !== "WORKING") {
       setErrorBanner(
-        `Session "${selectedSession}" is currently ${activeSess.status}. Scan QR code in WAHA Numbers first.`,
+        `Session "${selectedSession}" is currently ${activeSess.status}. Scan QR code in WAHA Numbers first.`
       );
       return;
     }
@@ -604,8 +915,7 @@ export default function BulkSenderWorkspace() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name:
-            campaignName.trim() ||
-            `Campaign ${new Date().toLocaleTimeString()}`,
+            campaignName.trim() || `Campaign ${new Date().toLocaleTimeString()}`,
           wahaSession: selectedSession,
           contactListId: selectedListId,
           recipients: selectedListId ? undefined : recipients,
@@ -620,6 +930,21 @@ export default function BulkSenderWorkspace() {
           batchPauseSec,
           simulateTyping,
           verifyNumber,
+          linkPreview,
+          mediaUrl:
+            hasAttachment && attachment.source === "URL"
+              ? attachment.url.trim()
+              : null,
+          mediaData:
+            hasAttachment && attachment.source === "UPLOAD"
+              ? attachment.data
+              : null,
+          mediaMimeType: hasAttachment ? attachment.mimeType || null : null,
+          mediaType: hasAttachment ? attachment.mediaType : null,
+          mediaFilename: hasAttachment
+            ? attachment.filename.trim() || null
+            : null,
+          skipPreviouslySentDays,
           startNow,
         }),
       });
@@ -641,7 +966,7 @@ export default function BulkSenderWorkspace() {
       setSuccessBanner(
         startNow
           ? "Campaign launched! Messages are sending with anti-ban delays."
-          : "Campaign saved as draft in PostgreSQL.",
+          : "Campaign saved as draft in PostgreSQL."
       );
     } catch {
       setErrorBanner("Network error while launching campaign.");
@@ -651,7 +976,7 @@ export default function BulkSenderWorkspace() {
   }
 
   async function handleCampaignAction(
-    action: "start" | "resume" | "pause" | "cancel" | "retry_failed",
+    action: "start" | "resume" | "pause" | "cancel" | "retry_failed"
   ) {
     if (!activeCampaign) return;
     try {
@@ -1021,7 +1346,7 @@ export default function BulkSenderWorkspace() {
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">
-                    Default Country Code (for local numbers)
+                    Default Country Code (editable)
                   </label>
                   <input
                     type="text"
@@ -1067,8 +1392,7 @@ export default function BulkSenderWorkspace() {
                     2. Audience — CSV Upload &amp; Manual Numbers
                   </h3>
                   <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                    Feed a CSV file, add manual numbers, or combine both into
-                    one queue
+                    CSV numbers must use international format (e.g. +919876543210)
                   </p>
                 </div>
               </div>
@@ -1130,11 +1454,9 @@ export default function BulkSenderWorkspace() {
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2 dark:border-[#262626] dark:bg-[#111111]">
                   <p className="text-xs text-neutral-600 dark:text-neutral-400">
-                    Need a sample template? Download the demo CSV with{" "}
-                    <code className="font-mono text-[#0dbd7f]">
-                      phone, name, company
-                    </code>
-                    .
+                    Need a sample template? Numbers require{" "}
+                    <code className="font-mono text-[#0dbd7f]">+country_code</code>{" "}
+                    (e.g. <code className="font-mono">+919876543210</code>).
                   </p>
                   <button
                     type="button"
@@ -1163,10 +1485,8 @@ export default function BulkSenderWorkspace() {
                       : "Click to upload CSV or drag and drop"}
                   </p>
                   <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                    Include a phone column (e.g.{" "}
-                    <code className="font-mono">phone</code>,{" "}
-                    <code className="font-mono">name</code>,{" "}
-                    <code className="font-mono">company</code>)
+                    Must include international format numbers (e.g.{" "}
+                    <code className="font-mono">+919876543210</code>)
                   </p>
                   <input
                     ref={fileInputRef}
@@ -1176,9 +1496,101 @@ export default function BulkSenderWorkspace() {
                     onChange={(e) => {
                       const f = e.target.files?.[0];
                       if (f) handleCsvFile(f);
+                      e.target.value = "";
                     }}
                   />
                 </div>
+
+                {/* Blocking CSV International Format Error & +91 Suggestion Box */}
+                {csvIssues.length > 0 && (
+                  <div className="space-y-3 rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs">
+                    <div className="flex items-start gap-2.5 text-rose-700 dark:text-rose-200">
+                      <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
+                      <div>
+                        <p className="font-bold">
+                          CSV Not Uploaded — {csvIssues.length} Number(s) Missing International Format
+                        </p>
+                        <p className="mt-0.5 opacity-90">
+                          Every number in your CSV must include an international country code starting with{" "}
+                          <code className="font-mono font-bold">+</code> (for example,{" "}
+                          <code className="font-mono font-bold">+919876543210</code>).
+                          Fix your CSV and re-upload, or apply{" "}
+                          <code className="font-mono font-bold">{csvFixPrefix || "+91"}</code> below.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="max-h-36 overflow-auto rounded-lg border border-rose-500/20 bg-white/80 dark:bg-[#111111]">
+                      <table className="w-full text-left text-[11px]">
+                        <thead className="bg-rose-500/10 text-rose-700 dark:text-rose-300">
+                          <tr>
+                            <th className="px-2.5 py-1.5">CSV Row</th>
+                            <th className="px-2.5 py-1.5">Found Value</th>
+                            <th className="px-2.5 py-1.5">Suggested Fix</th>
+                            <th className="px-2.5 py-1.5">Issue</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-rose-500/10 text-neutral-700 dark:text-neutral-300">
+                          {csvIssues.slice(0, 20).map((issue, idx) => (
+                            <tr key={idx}>
+                              <td className="px-2.5 py-1 font-mono">
+                                #{issue.rowNumber}
+                              </td>
+                              <td className="px-2.5 py-1 font-mono text-rose-600 dark:text-rose-300">
+                                {issue.rawValue}
+                              </td>
+                              <td className="px-2.5 py-1 font-mono font-semibold text-[#0dbd7f]">
+                                {issue.suggestion}
+                              </td>
+                              <td className="px-2.5 py-1">{issue.reason}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {csvIssues.length > 20 && (
+                        <p className="px-2.5 py-1 text-center text-[10px] text-neutral-500">
+                          Showing first 20 of {csvIssues.length} unresolved rows.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-neutral-700 dark:text-neutral-200">
+                          Suggestion Prefix:
+                        </span>
+                        <input
+                          type="text"
+                          value={csvFixPrefix}
+                          onChange={(e) => setCsvFixPrefix(e.target.value)}
+                          placeholder="+91"
+                          className="w-20 rounded-lg border border-neutral-300 bg-white px-2.5 py-1 font-mono text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-100"
+                        />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCsvIssues([]);
+                            setCsvRawRows([]);
+                            setCsvHeaders([]);
+                          }}
+                          className="rounded-lg border border-neutral-300 px-3 py-1.5 font-semibold text-neutral-700 hover:bg-neutral-100 dark:border-[#2e2e2e] dark:text-neutral-300 dark:hover:bg-[#222222]"
+                        >
+                          Discard CSV
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleResolveCsvWithPrefix}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0dbd7f] px-3 py-1.5 font-bold text-neutral-950 hover:bg-[#0aa870]"
+                        >
+                          <Wand2 className="h-3.5 w-3.5" />
+                          Apply {csvFixPrefix || "+91"} &amp; Load CSV
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {csvHeaders.length > 0 && (
                   <div className="grid gap-3 rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-[#262626] dark:bg-[#111111] sm:grid-cols-2">
@@ -1190,11 +1602,11 @@ export default function BulkSenderWorkspace() {
                         value={phoneCol}
                         onChange={(e) => {
                           setPhoneCol(e.target.value);
-                          applyCsvMapping(
+                          validateAndLoadCsv(
                             csvRawRows,
                             e.target.value,
                             nameCol,
-                            defaultCountryCode,
+                            csvFileName || "uploaded.csv"
                           );
                         }}
                         className="w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100"
@@ -1214,11 +1626,11 @@ export default function BulkSenderWorkspace() {
                         value={nameCol}
                         onChange={(e) => {
                           setNameCol(e.target.value);
-                          applyCsvMapping(
+                          validateAndLoadCsv(
                             csvRawRows,
                             phoneCol,
                             e.target.value,
-                            defaultCountryCode,
+                            csvFileName || "uploaded.csv"
                           );
                         }}
                         className="w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100"
@@ -1239,21 +1651,32 @@ export default function BulkSenderWorkspace() {
             {audienceTab === "manual" && (
               <div className="space-y-4">
                 <div className="grid gap-2 sm:grid-cols-12">
-                  <IndianPhoneInput
+                  <div className="sm:col-span-2">
+                    <input
+                      type="text"
+                      value={manualPrefix}
+                      onChange={(e) => setManualPrefix(e.target.value)}
+                      placeholder="+91"
+                      title="Editable country code prefix (e.g. +91, +1, +44)"
+                      className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-center font-mono text-sm font-semibold text-neutral-900 placeholder:text-neutral-400 focus:border-[#0dbd7f] focus:outline-none dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-[#0dbd7f]"
+                    />
+                  </div>
+                  <input
+                    type="text"
                     value={quickPhone}
-                    onChange={setQuickPhone}
-                    className="sm:col-span-5"
+                    onChange={(e) => setQuickPhone(e.target.value)}
+                    placeholder="9876543210 or +14155550199"
+                    className="rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-[#0dbd7f] focus:outline-none dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-100 dark:placeholder:text-neutral-500 sm:col-span-4"
                   />
                   <input
                     type="text"
                     value={quickName}
                     onChange={(e) => setQuickName(e.target.value)}
                     placeholder="Name (optional)"
-                    className="rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-[#0dbd7f] focus:outline-none dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-100 dark:placeholder:text-neutral-500 sm:col-span-4"
+                    className="rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-[#0dbd7f] focus:outline-none dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-100 dark:placeholder:text-neutral-500 sm:col-span-3"
                   />
                   <button
                     type="button"
-                    disabled={!quickPhone.trim()}
                     onClick={handleAddQuickManual}
                     className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0dbd7f] px-3 py-2 text-sm font-bold text-neutral-950 hover:bg-[#0aa870] sm:col-span-3"
                   >
@@ -1261,6 +1684,9 @@ export default function BulkSenderWorkspace() {
                     Add Number
                   </button>
                 </div>
+                <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                  Prefix <code className="font-mono text-[#0dbd7f]">{manualPrefix || "(none)"}</code> is editable — change it to any code, clear it, or type a full <code className="font-mono">+...</code> number to override.
+                </p>
 
                 <div>
                   <label className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">
@@ -1271,15 +1697,12 @@ export default function BulkSenderWorkspace() {
                     rows={4}
                     value={bulkManualText}
                     onChange={(e) => setBulkManualText(e.target.value)}
-                    placeholder={
-                      "+919876543210, Priya\n+14155550199, Marcus\n919811112222"
-                    }
+                    placeholder={"+919876543210, Priya\n+14155550199, Marcus\n9811112222"}
                     className="w-full rounded-xl border border-neutral-300 bg-white p-3 font-mono text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-[#0dbd7f] focus:outline-none dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-100 dark:placeholder:text-neutral-500"
                   />
                   <div className="mt-2 flex items-center justify-between gap-2">
                     <span className="text-xs text-neutral-500 dark:text-neutral-400">
-                      {manualFeedback ||
-                        "Duplicates are automatically removed."}
+                      {manualFeedback || "Duplicates are automatically removed."}
                     </span>
                     <button
                       type="button"
@@ -1298,8 +1721,7 @@ export default function BulkSenderWorkspace() {
               <div className="space-y-2">
                 {savedLists.length === 0 ? (
                   <p className="rounded-xl bg-neutral-50 p-4 text-center text-xs text-neutral-500 dark:bg-[#111111] dark:text-neutral-400">
-                    No saved contact lists yet. Upload a CSV or save a manual
-                    list.
+                    No saved contact lists yet. Upload a CSV or save a manual list.
                   </p>
                 ) : (
                   <div className="max-h-56 divide-y divide-neutral-100 overflow-y-auto rounded-xl border border-neutral-200 dark:divide-[#242424] dark:border-[#262626]">
@@ -1345,6 +1767,7 @@ export default function BulkSenderWorkspace() {
                       setCsvFileName(null);
                       setCsvHeaders([]);
                       setCsvRawRows([]);
+                      setCsvIssues([]);
                     }}
                     className="text-xs font-medium text-rose-500 hover:text-rose-400"
                   >
@@ -1374,7 +1797,7 @@ export default function BulkSenderWorkspace() {
                             {idx + 1}
                           </td>
                           <td className="px-3 py-1.5 font-mono text-neutral-800 dark:text-neutral-200">
-                            {r.phone}
+                            +{r.phone}
                           </td>
                           <td className="px-3 py-1.5 text-neutral-700 dark:text-neutral-300">
                             {r.name || "—"}
@@ -1413,7 +1836,7 @@ export default function BulkSenderWorkspace() {
             )}
           </section>
 
-          {/* 3. Message Rotation */}
+          {/* 3. Message Rotation + WhatsApp Markdown + Media Attachment */}
           <section className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-xs dark:border-[#242424] dark:bg-[#181818]">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -1422,11 +1845,10 @@ export default function BulkSenderWorkspace() {
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-neutral-900 dark:text-white">
-                    3. Message Templates &amp; Rotation
+                    3. Message Rotation, Markdown &amp; Media
                   </h3>
                   <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                    Add multiple message variants to rotate across recipients
-                    and reduce spam flags
+                    Supports WhatsApp markdown (*bold*, _italic_, ~strike~), spintax {`{Hi|Hello}`}, &amp; attachments
                   </p>
                 </div>
               </div>
@@ -1457,84 +1879,242 @@ export default function BulkSenderWorkspace() {
               </div>
             </div>
 
-            <div className="mb-3 flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
-                Insert variable:
-              </span>
-              {availableTokens.map((tok) => (
+            {/* Compact Tabbed Variant Switcher */}
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 pb-3 dark:border-[#242424]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {messages.map((m, idx) => {
+                  const isSelected = safeActiveIndex === idx;
+                  const empty = !m.trim();
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setActiveMsgIndex(idx)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                        isSelected
+                          ? "border-[#0dbd7f] bg-[#0dbd7f] text-neutral-950"
+                          : "border-neutral-200 bg-neutral-50 text-neutral-600 hover:border-[#0dbd7f]/60 hover:text-[#0dbd7f] dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-300"
+                      }`}
+                    >
+                      <span>#{idx + 1}</span>
+                      {empty && (
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            isSelected ? "bg-neutral-950/60" : "bg-amber-500"
+                          }`}
+                          title="Empty variant"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
                 <button
-                  key={tok}
                   type="button"
-                  onClick={() => insertVariableToken(tok)}
-                  className="rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-[11px] text-neutral-700 hover:border-[#0dbd7f] hover:bg-[#0dbd7f]/10 hover:text-[#0dbd7f] dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-300 dark:hover:border-[#0dbd7f] dark:hover:text-[#0dbd7f]"
+                  onClick={() => {
+                    setMessages((prev) => [...prev, ""]);
+                    setActiveMsgIndex(messages.length);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-dashed border-[#0dbd7f]/60 bg-[#0dbd7f]/10 px-2.5 py-1.5 text-xs font-semibold text-[#0dbd7f] hover:bg-[#0dbd7f]/20"
                 >
-                  {`{{${tok}}}`}
+                  <Plus className="h-3.5 w-3.5" />
+                  Add
                 </button>
-              ))}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={duplicateActiveVariant}
+                  title="Duplicate current variant"
+                  className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-neutral-700 hover:border-[#0dbd7f] hover:text-[#0dbd7f] dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-300"
+                >
+                  <Copy className="h-3 w-3" />
+                  Duplicate
+                </button>
+                {messages.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = messages.filter(
+                        (_, i) => i !== safeActiveIndex
+                      );
+                      setMessages(next);
+                      setActiveMsgIndex(Math.max(0, safeActiveIndex - 1));
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-500 hover:bg-rose-500/20"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Delete
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="space-y-3">
-              {messages.map((msg, idx) => (
-                <div
-                  key={idx}
-                  onFocus={() => setActiveMsgIndex(idx)}
-                  className={`rounded-xl border p-3.5 transition ${
-                    activeMsgIndex === idx
-                      ? "border-[#0dbd7f]/70 bg-[#0dbd7f]/5"
-                      : "border-neutral-200 bg-white dark:border-[#262626] dark:bg-[#111111]"
-                  }`}
-                >
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <span className="text-xs font-bold text-neutral-700 dark:text-neutral-200">
-                      Variant #{idx + 1}
-                    </span>
-                    {messages.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setMessages((prev) =>
-                            prev.filter((_, i) => i !== idx),
-                          )
-                        }
-                        className="inline-flex items-center gap-1 text-xs text-rose-500 hover:text-rose-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                  <textarea
-                    rows={3}
-                    value={msg}
-                    onChange={(e) =>
-                      setMessages((prev) =>
-                        prev.map((m, i) => (i === idx ? e.target.value : m)),
+            {/* Active Variant Editor + Side-by-Side Preview */}
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3.5 dark:border-[#262626] dark:bg-[#111111]">
+              {/* Shared Markdown & Variable Bar */}
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyMarkdownToVariant(safeActiveIndex, "*", "*", "bold")
+                    }
+                    title="Bold (*text*)"
+                    aria-pressed={mdActive.bold}
+                    className={`rounded-md border p-1.5 transition ${
+                      mdActive.bold
+                        ? "border-[#0dbd7f] bg-[#0dbd7f] text-neutral-950"
+                        : "border-neutral-200 bg-white text-neutral-600 hover:border-[#0dbd7f] hover:text-[#0dbd7f] dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-300"
+                    }`}
+                  >
+                    <Bold className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyMarkdownToVariant(safeActiveIndex, "_", "_", "italic")
+                    }
+                    title="Italic (_text_)"
+                    aria-pressed={mdActive.italic}
+                    className={`rounded-md border p-1.5 transition ${
+                      mdActive.italic
+                        ? "border-[#0dbd7f] bg-[#0dbd7f] text-neutral-950"
+                        : "border-neutral-200 bg-white text-neutral-600 hover:border-[#0dbd7f] hover:text-[#0dbd7f] dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-300"
+                    }`}
+                  >
+                    <Italic className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyMarkdownToVariant(safeActiveIndex, "~", "~", "strike")
+                    }
+                    title="Strikethrough (~text~)"
+                    aria-pressed={mdActive.strike}
+                    className={`rounded-md border p-1.5 transition ${
+                      mdActive.strike
+                        ? "border-[#0dbd7f] bg-[#0dbd7f] text-neutral-950"
+                        : "border-neutral-200 bg-white text-neutral-600 hover:border-[#0dbd7f] hover:text-[#0dbd7f] dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-300"
+                    }`}
+                  >
+                    <Strikethrough className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyMarkdownToVariant(
+                        safeActiveIndex,
+                        "```",
+                        "```",
+                        "code"
                       )
                     }
-                    placeholder="Type message variant... Use {{name}} for personalization"
-                    className="w-full rounded-xl border border-neutral-200 bg-white p-2.5 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-[#0dbd7f] focus:outline-none dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100 dark:placeholder:text-neutral-500"
-                  />
-                  <p className="mt-2 rounded-lg bg-neutral-50 px-2.5 py-1.5 text-[11px] text-neutral-600 dark:bg-[#181818] dark:text-neutral-400">
-                    <span className="font-semibold text-[#0dbd7f]">
-                      Preview:{" "}
-                    </span>
-                    {interpolateMessage(msg, previewRecipient) || "—"}
-                  </p>
+                    title="Monospace (```text```)"
+                    aria-pressed={mdActive.code}
+                    className={`rounded-md border p-1.5 transition ${
+                      mdActive.code
+                        ? "border-[#0dbd7f] bg-[#0dbd7f] text-neutral-950"
+                        : "border-neutral-200 bg-white text-neutral-600 hover:border-[#0dbd7f] hover:text-[#0dbd7f] dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-300"
+                    }`}
+                  >
+                    <Code className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyMarkdownToVariant(safeActiveIndex, "> ", "", "quote")
+                    }
+                    title="Quote (> text)"
+                    aria-pressed={mdActive.quote}
+                    className={`rounded-md border p-1.5 transition ${
+                      mdActive.quote
+                        ? "border-[#0dbd7f] bg-[#0dbd7f] text-neutral-950"
+                        : "border-neutral-200 bg-white text-neutral-600 hover:border-[#0dbd7f] hover:text-[#0dbd7f] dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-300"
+                    }`}
+                  >
+                    <Quote className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyMarkdownToVariant(
+                        safeActiveIndex,
+                        "{",
+                        "|Hello|Hey}",
+                        "Hi"
+                      )
+                    }
+                    title="Insert Spintax {Hi|Hello}"
+                    className="rounded-md border border-neutral-200 bg-white px-2 py-1 font-mono text-[10px] font-semibold text-neutral-600 hover:border-[#0dbd7f] hover:text-[#0dbd7f] dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-300"
+                  >
+                    {`{a|b}`}
+                  </button>
                 </div>
-              ))}
+
+                <div className="flex flex-wrap items-center gap-1">
+                  {availableTokens.map((tok) => (
+                    <button
+                      key={tok}
+                      type="button"
+                      onClick={() => insertVariableToken(tok)}
+                      className="rounded-md border border-neutral-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-neutral-700 hover:border-[#0dbd7f] hover:text-[#0dbd7f] dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-300"
+                    >
+                      {`{{${tok}}}`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <textarea
+                  ref={activeTextareaRef}
+                  rows={4}
+                  value={activeMessageText}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setMessages((prev) =>
+                      prev.map((m, i) => (i === safeActiveIndex ? val : m))
+                    );
+                    syncWhatsAppMdState(e.currentTarget);
+                  }}
+                  onSelect={(e) => syncWhatsAppMdState(e.currentTarget)}
+                  onKeyUp={(e) => syncWhatsAppMdState(e.currentTarget)}
+                  onClick={(e) => syncWhatsAppMdState(e.currentTarget)}
+                  placeholder="Type WhatsApp markdown... *bold*, _italic_, {Hi|Hello} {{name}}"
+                  className="w-full rounded-xl border border-neutral-200 bg-white p-2.5 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-[#0dbd7f] focus:outline-none dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100 dark:placeholder:text-neutral-500"
+                />
+                <div className="rounded-lg border border-neutral-200 bg-white px-2.5 py-2 dark:border-[#262626] dark:bg-[#181818]">
+                  <div className="mb-1 flex items-center justify-between text-[10px] text-neutral-400">
+                    <span className="font-bold uppercase tracking-wider text-[#0dbd7f]">
+                      Preview (#{safeActiveIndex + 1})
+                    </span>
+                    <span>
+                      {activeMessageText.length} chars ·{" "}
+                      {messages.filter((m) => m.trim()).length}/
+                      {messages.length} ready
+                    </span>
+                  </div>
+                  <div className="max-h-16 overflow-y-auto">
+                    <WhatsAppPreview
+                      text={interpolateMessage(
+                        activeMessageText,
+                        previewRecipient,
+                        { deterministicPreview: true }
+                      )}
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setMessages((prev) => [...prev, ""]);
-                setActiveMsgIndex(messages.length);
-              }}
-              className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-dashed border-[#0dbd7f]/60 bg-[#0dbd7f]/10 px-3.5 py-2 text-xs font-semibold text-[#0dbd7f] hover:bg-[#0dbd7f]/20"
-            >
-              <Plus className="h-4 w-4" />
-              Add Message Rotation Variant
-            </button>
+            <AttachmentPicker
+              value={attachment}
+              onChange={setAttachment}
+              onError={setErrorBanner}
+              label="Attach Media or Document (Upload or URL)"
+              hint="Your rotated message variants will be sent as the caption for this attachment (supports local files up to 5 MB or public URLs)."
+            />
           </section>
         </div>
 
@@ -1660,9 +2240,7 @@ export default function BulkSenderWorkspace() {
                   min={0}
                   max={7200}
                   value={batchPauseSec}
-                  onChange={(e) =>
-                    setBatchPauseSec(Number(e.target.value) || 0)
-                  }
+                  onChange={(e) => setBatchPauseSec(Number(e.target.value) || 0)}
                   className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 focus:border-[#0dbd7f] focus:outline-none dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-100"
                 />
               </div>
@@ -1687,6 +2265,56 @@ export default function BulkSenderWorkspace() {
                   className="h-4 w-4 rounded border-neutral-300 accent-[#0dbd7f]"
                 />
               </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2 text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                <span>Generate URL Link Preview</span>
+                <input
+                  type="checkbox"
+                  checked={linkPreview}
+                  onChange={(e) => setLinkPreview(e.target.checked)}
+                  className="h-4 w-4 rounded border-neutral-300 accent-[#0dbd7f]"
+                />
+              </label>
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                  Skip Already Messaged
+                </span>
+                <select
+                  value={skipPreviouslySentDays}
+                  onChange={(e) =>
+                    setSkipPreviouslySentDays(Number(e.target.value) || 0)
+                  }
+                  className="rounded-lg border border-neutral-300 bg-white px-2 py-1 text-[11px] font-semibold text-neutral-800 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-200"
+                >
+                  <option value={0}>Off</option>
+                  <option value={7}>Last 7 days</option>
+                  <option value={30}>Last 30 days</option>
+                  <option value={90}>Last 90 days</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Single Test Send */}
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-[#262626] dark:bg-[#111111]">
+              <p className="mb-1.5 text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                Send Single Test Message
+              </p>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={testPhone}
+                  onChange={(e) => setTestPhone(e.target.value)}
+                  placeholder="+919876543210"
+                  className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 font-mono text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100"
+                />
+                <button
+                  type="button"
+                  disabled={sendingTest}
+                  onClick={handleSendTestMessage}
+                  className="rounded-lg border border-[#0dbd7f]/40 bg-[#0dbd7f]/15 px-2.5 py-1.5 text-xs font-bold text-[#0dbd7f] hover:bg-[#0dbd7f]/25 disabled:opacity-50"
+                >
+                  {sendingTest ? "..." : "Test"}
+                </button>
+              </div>
             </div>
 
             <div className="space-y-1 rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-600 dark:border-[#262626] dark:bg-[#111111] dark:text-neutral-400">
@@ -1707,8 +2335,7 @@ export default function BulkSenderWorkspace() {
                 <span className="font-bold text-neutral-900 dark:text-white">
                   ~
                   {Math.ceil(
-                    (recipients.length * ((minDelaySec + maxDelaySec) / 2)) /
-                      60,
+                    (recipients.length * ((minDelaySec + maxDelaySec) / 2)) / 60
                   )}{" "}
                   min
                 </span>
@@ -1718,7 +2345,7 @@ export default function BulkSenderWorkspace() {
             <div className="space-y-2">
               <button
                 type="button"
-                disabled={launching || recipients.length === 0}
+                disabled={launching || recipients.length === 0 || csvIssues.length > 0}
                 onClick={() => handleLaunchCampaign(true)}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0dbd7f] px-4 py-3 text-sm font-bold text-neutral-950 transition hover:bg-[#0aa870] disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -1727,7 +2354,7 @@ export default function BulkSenderWorkspace() {
               </button>
               <button
                 type="button"
-                disabled={launching || recipients.length === 0}
+                disabled={launching || recipients.length === 0 || csvIssues.length > 0}
                 onClick={() => handleLaunchCampaign(false)}
                 className="flex w-full items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 py-2 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-50 disabled:opacity-50 dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-300 dark:hover:bg-[#222222]"
               >

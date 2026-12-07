@@ -1,4 +1,4 @@
-# WAHA Pulse — Bulk WhatsApp Sender & Session Manager
+# AriWa — WhatsApp & Email Automation Platform
 
 Self-hosted Next.js 16 + Tailwind CSS + Prisma 7 + PostgreSQL application for managing [WAHA (WhatsApp HTTP API)](https://github.com/devlikeapro/waha) sessions and sending bulk WhatsApp messages with **message rotation**, **anti-ban randomized sleep delays**, **CSV & manual contact lists**, **JWT authentication**, and full **PostgreSQL history**.
 
@@ -33,7 +33,7 @@ docker compose up -d --build
 ```
 
 3. Open the app:
-   - **WAHA Pulse UI**: `http://YOUR_VPS_IP:3000`
+   - **AriWa UI**: `http://YOUR_VPS_IP:3000`
    - **WAHA Built-in Dashboard**: `http://YOUR_VPS_IP:3001/dashboard`
 
 4. Sign in with `ADMIN_EMAIL` and `ADMIN_PASSWORD`, go to **WAHA Numbers**, create/start `default` (or custom session names if using `devlikeapro/waha-plus`), scan the QR code, and launch your first campaign!

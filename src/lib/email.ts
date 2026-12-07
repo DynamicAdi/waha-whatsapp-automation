@@ -1,6 +1,6 @@
 /**
  * Email address validation, manual list parsing, template interpolation,
- * clean HTML conversion, and spam-risk deliverability analyzer.
+ * rich HTML -> plain-text fallback, clean HTML wrapper, and spam-risk analyzer.
  */
 
 export interface EmailContactInput {
@@ -129,23 +129,49 @@ function escapeHtml(str: string): string {
     .replace(/'/g, "&#39;");
 }
 
+export function stripHtmlTags(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<li[^>]*>/gi, "\n- ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|h1|h2|h3|h4|blockquote|tr)>/gi, "\n\n")
+    .replace(/<a[^>]*href=["']([^"']+)["'][^>]*>(.*?)<\/a>/gi, "$2 ($1)")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export function isHtmlString(str: string): boolean {
+  return /<(p|div|br|strong|b|em|i|u|ul|ol|li|a|span|h[1-6]|blockquote)\b[^>]*>/i.test(
+    str
+  );
+}
+
 /**
- * Converts plain text (or light HTML) into minimal, high-deliverability HTML
- * so multipart emails look natural like a personal 1-to-1 email.
+ * Wraps rich HTML or plain text into a minimal, high-deliverability email HTML document.
  */
 export function buildCleanEmailHtml(
-  plainText: string,
+  content: string,
   unsubscribeFooter?: string
 ): string {
-  const paragraphs = plainText
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .map(
-      (p) =>
-        `<p style="margin:0 0 14px 0;">${escapeHtml(p).replace(/\n/g, "<br />")}</p>`
-    )
-    .join("");
+  const innerHtml = isHtmlString(content)
+    ? content
+    : content
+        .split(/\n{2,}/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .map(
+          (p) =>
+            `<p style="margin:0 0 14px 0;">${escapeHtml(p).replace(/\n/g, "<br />")}</p>`
+        )
+        .join("");
 
   const footer = unsubscribeFooter
     ? `<p style="margin-top:24px;padding-top:12px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;">${escapeHtml(unsubscribeFooter)}</p>`
@@ -155,7 +181,7 @@ export function buildCleanEmailHtml(
 <html lang="en">
 <body style="margin:0;padding:0;background-color:#ffffff;">
   <div style="max-width:600px;margin:0 auto;padding:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#111827;">
-    ${paragraphs}
+    ${innerHtml}
     ${footer}
   </div>
 </body>
@@ -184,13 +210,13 @@ export function analyzeEmailSpamRisk(
 ): { score: "GOOD" | "FAIR" | "RISKY"; warnings: string[] } {
   const warnings: string[] = [];
   const allSubjects = subjects.join(" ").trim();
-  const allBodies = bodies.join(" ").trim();
-  const combined = `${allSubjects} ${allBodies}`.toLowerCase();
+  const plainBodies = bodies.map((b) => stripHtmlTags(b)).join(" ").trim();
+  const combined = `${allSubjects} ${plainBodies}`.toLowerCase();
 
   if (subjects.some((s) => s.length > 6 && s === s.toUpperCase())) {
     warnings.push("Avoid ALL-CAPS subject lines — major spam filter trigger.");
   }
-  if (/!{2,}/.test(allSubjects) || /!{3,}/.test(allBodies)) {
+  if (/!{2,}/.test(allSubjects) || /!{3,}/.test(plainBodies)) {
     warnings.push("Avoid multiple exclamation marks (!! / !!!).");
   }
   const matchedPhrases = SPAM_PHRASES.filter((p) => combined.includes(p));
@@ -209,7 +235,7 @@ export function analyzeEmailSpamRisk(
       "Add at least 2 subject variants for better rotation diversity."
     );
   }
-  if (!/\{\{\s*name\s*\}\}/i.test(allBodies)) {
+  if (!/\{\{\s*name\s*\}\}/i.test(plainBodies)) {
     warnings.push(
       "Consider personalizing with {{name}} to avoid identical bulk fingerprints."
     );

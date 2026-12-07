@@ -28,11 +28,17 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
+import AttachmentPicker, {
+  EMPTY_ATTACHMENT,
+  type AttachmentValue,
+} from "@/components/AttachmentPicker";
+import RichTextEditor from "@/components/RichTextEditor";
 import {
   analyzeEmailSpamRisk,
   interpolateEmailTemplate,
   normalizeEmail,
   parseManualEmails,
+  stripHtmlTags,
 } from "@/lib/email";
 
 interface SmtpStatus {
@@ -159,8 +165,8 @@ export default function EmailBulkSenderWorkspace() {
     "Following up with you, {{name}}",
   ]);
   const [bodies, setBodies] = useState<string[]>([
-    "Hi {{name}},\n\nHope your week is going well. I wanted to reach out personally with a quick update tailored for {{company}}.\n\nHappy to share more details if helpful—just reply to this email.",
-    "Hello {{name}},\n\nReaching out briefly to share our latest update. Let me know if you'd like to connect this week.\n\nBest regards,",
+    "<p>Hi <strong>{{name}}</strong>,</p><p>Hope your week is going well. I wanted to reach out personally with a quick update tailored for {{company}}.</p><p>Happy to share more details if helpful—just reply to this email.</p>",
+    "<p>Hello {{name}},</p><p>Reaching out briefly to share our latest update. Let me know if you'd like to connect this week.</p><p>Best regards,</p>",
   ]);
   const [activeBodyIndex, setActiveBodyIndex] = useState(0);
   const [rotationMode, setRotationMode] = useState<"ROUND_ROBIN" | "RANDOM">(
@@ -174,6 +180,8 @@ export default function EmailBulkSenderWorkspace() {
   const [batchPauseSec, setBatchPauseSec] = useState(120);
   const [verifyMx, setVerifyMx] = useState(true);
   const [includeUnsubscribe, setIncludeUnsubscribe] = useState(true);
+  const [attachment, setAttachment] =
+    useState<AttachmentValue>(EMPTY_ATTACHMENT);
 
   const [launching, setLaunching] = useState(false);
   const [savingList, setSavingList] = useState(false);
@@ -483,15 +491,6 @@ export default function EmailBulkSenderWorkspace() {
     setRecipients((prev) => prev.filter((r) => r.email !== email));
   }
 
-  function insertVariableToken(token: string) {
-    const idx = Math.min(activeBodyIndex, bodies.length - 1);
-    setBodies((prev) =>
-      prev.map((b, i) =>
-        i === idx ? `${b}${b.endsWith(" ") || !b ? "" : " "}{{${token}}}` : b
-      )
-    );
-  }
-
   async function handleSaveAudienceOnly() {
     if (recipients.length === 0) {
       setErrorBanner("Add email contacts before saving a list.");
@@ -542,7 +541,9 @@ export default function EmailBulkSenderWorkspace() {
     setSuccessBanner(null);
 
     const cleanSubjects = subjects.map((s) => s.trim()).filter(Boolean);
-    const cleanBodies = bodies.map((b) => b.trim()).filter(Boolean);
+    const cleanBodies = bodies
+      .map((b) => b.trim())
+      .filter((b) => stripHtmlTags(b).trim().length > 0);
     if (cleanSubjects.length === 0 || cleanBodies.length === 0) {
       setErrorBanner("Add at least one subject line and one email body.");
       return;
@@ -554,6 +555,20 @@ export default function EmailBulkSenderWorkspace() {
     if (startNow && (!smtpConfig?.host || !smtpConfig?.fromEmail)) {
       setErrorBanner(
         "Configure your SMTP Host and From Email in VPS Settings before launching."
+      );
+      return;
+    }
+
+    const hasAttachment =
+      attachment.enabled &&
+      Boolean(
+        attachment.source === "UPLOAD"
+          ? attachment.data.trim()
+          : attachment.url.trim()
+      );
+    if (attachment.enabled && !hasAttachment) {
+      setErrorBanner(
+        "Upload a file, enter an Attachment URL, or disable the attachment."
       );
       return;
     }
@@ -581,6 +596,20 @@ export default function EmailBulkSenderWorkspace() {
           batchPauseSec,
           verifyMx,
           includeUnsubscribe,
+          attachmentUrl:
+            hasAttachment && attachment.source === "URL"
+              ? attachment.url.trim()
+              : null,
+          attachmentData:
+            hasAttachment && attachment.source === "UPLOAD"
+              ? attachment.data
+              : null,
+          attachmentMimeType: hasAttachment
+            ? attachment.mimeType || null
+            : null,
+          attachmentFilename: hasAttachment
+            ? attachment.filename.trim() || null
+            : null,
           startNow,
         }),
       });
@@ -692,7 +721,7 @@ export default function EmailBulkSenderWorkspace() {
           </p>
           <p className="mt-1 text-2xl font-bold text-[#0dbd7f]">
             {subjects.filter((s) => s.trim()).length}S /{" "}
-            {bodies.filter((b) => b.trim()).length}B
+            {bodies.filter((b) => stripHtmlTags(b).trim()).length}B
           </p>
         </div>
         <div className="rounded-2xl border border-neutral-200 bg-white p-4 shadow-xs dark:border-[#242424] dark:bg-[#181818]">
@@ -1435,71 +1464,67 @@ export default function EmailBulkSenderWorkspace() {
               ))}
             </div>
 
-            {/* Variable Chips */}
-            <div className="mb-3 flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
-                Insert variable into body:
-              </span>
-              {availableTokens.map((tok) => (
-                <button
-                  key={tok}
-                  type="button"
-                  onClick={() => insertVariableToken(tok)}
-                  className="rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-[11px] text-neutral-700 hover:border-[#0dbd7f] hover:bg-[#0dbd7f]/10 hover:text-[#0dbd7f] dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-300 dark:hover:border-[#0dbd7f] dark:hover:text-[#0dbd7f]"
-                >
-                  {`{{${tok}}}`}
-                </button>
-              ))}
-            </div>
-
-            {/* Body Variants */}
+            {/* Body Variants (Rich Text Editor) */}
             <div className="space-y-3">
-              {bodies.map((body, idx) => (
-                <div
-                  key={idx}
-                  onFocus={() => setActiveBodyIndex(idx)}
-                  className={`rounded-xl border p-3.5 transition ${
-                    activeBodyIndex === idx
-                      ? "border-[#0dbd7f]/70 bg-[#0dbd7f]/5"
-                      : "border-neutral-200 bg-white dark:border-[#262626] dark:bg-[#111111]"
-                  }`}
-                >
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <span className="text-xs font-bold text-neutral-700 dark:text-neutral-200">
-                      Body Variant #{idx + 1}
-                    </span>
-                    {bodies.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setBodies((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                        className="inline-flex items-center gap-1 text-xs text-rose-500 hover:text-rose-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Remove
-                      </button>
-                    )}
+              {bodies.map((body, idx) => {
+                const previewSubject = interpolateEmailTemplate(
+                  subjects[idx % subjects.length] || "",
+                  previewRecipient
+                );
+                const previewText = stripHtmlTags(
+                  interpolateEmailTemplate(body, previewRecipient)
+                );
+                return (
+                  <div
+                    key={idx}
+                    onFocus={() => setActiveBodyIndex(idx)}
+                    className={`rounded-xl border p-3.5 transition ${
+                      activeBodyIndex === idx
+                        ? "border-[#0dbd7f]/70 bg-[#0dbd7f]/5"
+                        : "border-neutral-200 bg-white dark:border-[#262626] dark:bg-[#111111]"
+                    }`}
+                  >
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-xs font-bold text-neutral-700 dark:text-neutral-200">
+                        Body Variant #{idx + 1} (Rich Text)
+                      </span>
+                      {bodies.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBodies((prev) =>
+                              prev.filter((_, i) => i !== idx)
+                            )
+                          }
+                          className="inline-flex items-center gap-1 text-xs text-rose-500 hover:text-rose-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <RichTextEditor
+                      value={body}
+                      onFocus={() => setActiveBodyIndex(idx)}
+                      onChange={(html) =>
+                        setBodies((prev) =>
+                          prev.map((b, i) => (i === idx ? html : b))
+                        )
+                      }
+                      availableTokens={availableTokens}
+                      placeholder="Write a natural, conversational email... Use {{name}} for personalization"
+                    />
+                    <div className="mt-2 max-h-16 overflow-y-auto rounded-lg bg-neutral-50 px-2.5 py-1.5 text-[11px] text-neutral-600 dark:bg-[#181818] dark:text-neutral-400">
+                      <span className="font-semibold text-[#0dbd7f]">
+                        Preview ({previewSubject}):{" "}
+                      </span>
+                      <span className="whitespace-pre-wrap">
+                        {previewText || "—"}
+                      </span>
+                    </div>
                   </div>
-                  <textarea
-                    rows={5}
-                    value={body}
-                    onChange={(e) =>
-                      setBodies((prev) =>
-                        prev.map((b, i) => (i === idx ? e.target.value : b))
-                      )
-                    }
-                    placeholder="Write a natural, conversational email... Use {{name}} for personalization"
-                    className="w-full rounded-xl border border-neutral-200 bg-white p-2.5 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-[#0dbd7f] focus:outline-none dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100"
-                  />
-                  <p className="mt-2 whitespace-pre-wrap rounded-lg bg-neutral-50 px-2.5 py-2 text-[11px] text-neutral-600 dark:bg-[#181818] dark:text-neutral-400">
-                    <span className="font-semibold text-[#0dbd7f]">
-                      Preview ({interpolateEmailTemplate(subjects[idx % subjects.length] || "", previewRecipient)}):{" "}
-                    </span>
-                    {interpolateEmailTemplate(body, previewRecipient) || "—"}
-                  </p>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <button
@@ -1513,6 +1538,14 @@ export default function EmailBulkSenderWorkspace() {
               <Plus className="h-4 w-4" />
               Add Email Body Variant
             </button>
+
+            <AttachmentPicker
+              value={attachment}
+              onChange={setAttachment}
+              onError={(msg) => setErrorBanner(msg)}
+              label="Attach File or Media to Email (Upload or URL)"
+              hint="Sent as an email attachment via Nodemailer (supports local files up to 5 MB or public URLs)."
+            />
 
             {/* Spam Deliverability Check */}
             <div className="mt-4 rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 dark:border-[#262626] dark:bg-[#111111]">

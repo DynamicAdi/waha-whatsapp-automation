@@ -251,6 +251,16 @@ async function runEmailCampaignLoop(
 
       state.action = "SENDING";
       try {
+        const attachment =
+          campaign.attachmentUrl || campaign.attachmentData
+            ? {
+                url: campaign.attachmentUrl,
+                data: campaign.attachmentData,
+                contentType: campaign.attachmentMimeType,
+                filename: campaign.attachmentFilename,
+              }
+            : null;
+
         const res = await sendDeliverableEmail(transporter, creds, {
           toEmail: recipient.email,
           toName: recipient.name,
@@ -258,6 +268,7 @@ async function runEmailCampaignLoop(
           bodyText: renderedBody,
           contentType,
           includeUnsubscribe: campaign.includeUnsubscribe,
+          attachment,
         });
 
         await prisma.$transaction([

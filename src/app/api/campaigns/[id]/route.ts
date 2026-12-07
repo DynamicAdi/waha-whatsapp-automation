@@ -23,6 +23,7 @@ export async function GET(
 
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: user.userId },
+    omit: { mediaData: true },
     include: {
       contactList: {
         select: { id: true, name: true, fileName: true, sourceType: true },
@@ -124,6 +125,7 @@ export async function PATCH(
 
     const updated = await prisma.campaign.findUnique({
       where: { id },
+      omit: { mediaData: true },
       include: {
         contactList: {
           select: { id: true, name: true, fileName: true, sourceType: true },
