@@ -45,6 +45,7 @@ export interface RunnerLiveState {
   currentSession?: string;
   nextSendAt?: number;
   delaySeconds?: number;
+  bypassWarmup?: boolean;
   abortRequested: boolean;
 }
 
@@ -256,7 +257,8 @@ async function autoPauseCampaign(input: {
 
 export async function startCampaignRunner(
   campaignId: string,
-  userId: string
+  userId: string,
+  options: { bypassWarmup?: boolean } = {}
 ): Promise<{ started: boolean; message: string }> {
   ensureBackgroundScheduler();
 
@@ -288,7 +290,7 @@ export async function startCampaignRunner(
     return { started: false, message: "Campaign has no message templates." };
   }
 
-  // Check if primary session is restricted
+  // Check if primary session is restricted (only block if not explicitly bypassed)
   const sessionRow = await ensureSessionRecord(userId, campaign.wahaSession);
   const warmup = getSessionWarmupInfo({
     connectedAt: sessionRow.connectedAt,
@@ -299,7 +301,11 @@ export async function startCampaignRunner(
     recoveryUntil: sessionRow.recoveryUntil,
   });
 
-  if (campaign.provider !== "CLOUD_API" && warmup.isRestricted) {
+  if (
+    campaign.provider !== "CLOUD_API" &&
+    warmup.isRestricted &&
+    !options.bypassWarmup
+  ) {
     return {
       started: false,
       message: `Session "${campaign.wahaSession}" is in Restriction Recovery Mode until ${sessionRow.restrictedUntil?.toLocaleDateString() ?? "further notice"}.`,
@@ -330,6 +336,7 @@ export async function startCampaignRunner(
     campaignId,
     active: true,
     action: "IDLE",
+    bypassWarmup: Boolean(options.bypassWarmup),
     abortRequested: false,
   };
   map.set(campaignId, state);
@@ -529,7 +536,7 @@ async function runCampaignLoop(
       });
 
       if (campaign.provider !== "CLOUD_API") {
-        if (warmup.isRestricted) {
+        if (warmup.isRestricted && !state.bypassWarmup) {
           await autoPauseCampaign({
             campaignId,
             userId,
@@ -622,7 +629,11 @@ async function runCampaignLoop(
           targetSession,
           sessionRow.timezone
         );
-        if (sentToday >= warmup.effectiveCap) {
+        const capToUse =
+          state.bypassWarmup && warmup.effectiveCap === 0
+            ? Math.max(1, sessionRow.dailyCap)
+            : warmup.effectiveCap;
+        if (sentToday >= capToUse) {
           const nextDayStart = getNextSendWindowStart(
             sessionRow.sendWindowStart,
             sessionRow.sendWindowEnd,
@@ -630,19 +641,19 @@ async function runCampaignLoop(
             {
               skipSundays: sessionRow.skipSundays,
               holidayDates: holidays,
-              forceNextDay: warmup.effectiveCap > 0,
+              forceNextDay: capToUse > 0,
             }
           );
           await autoPauseCampaign({
             campaignId,
             userId,
             sessionName: targetSession,
-            pauseType: warmup.effectiveCap === 0 ? "FAILURE_STOP" : "DAILY_CAP",
+            pauseType: capToUse === 0 ? "FAILURE_STOP" : "DAILY_CAP",
             pauseReason:
-              warmup.effectiveCap === 0
+              capToUse === 0
                 ? `Warm-up safety block: "${targetSession}" is Day ${warmup.dayNumber} (Days 1–3 limit is 0 campaign messages).`
-                : `Daily send cap reached (${sentToday}/${warmup.effectiveCap}) on "${targetSession}". Will auto-resume next allowed day.`,
-            autoResumeAt: warmup.effectiveCap === 0 ? null : nextDayStart,
+                : `Daily send cap reached (${sentToday}/${capToUse}) on "${targetSession}". Will auto-resume next allowed day.`,
+            autoResumeAt: capToUse === 0 ? null : nextDayStart,
             alertType: "DAILY_CAP",
           });
           break;

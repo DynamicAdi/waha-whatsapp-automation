@@ -593,20 +593,20 @@ export function evaluatePreSendRisk(input: {
       detail: "Official WhatsApp Cloud API selected.",
     });
   } else if (input.warmup.isRestricted) {
-    score -= 50;
+    score -= 35;
     checks.push({
       id: "session_status",
       label: "Session Status",
-      status: "block",
-      detail: `Session "${input.sessionName}" is in Restriction Recovery Mode and blocked from campaign sending.`,
+      status: "warn",
+      detail: `Session "${input.sessionName}" is marked in Restriction Recovery Mode. Launching carries high risk.`,
     });
   } else if (input.sessionStatus !== "WORKING") {
-    score -= 40;
+    score -= 25;
     checks.push({
       id: "session_status",
       label: "Session Status",
-      status: "block",
-      detail: `Session "${input.sessionName}" is ${input.sessionStatus} (must be WORKING).`,
+      status: "warn",
+      detail: `Session "${input.sessionName}" is ${input.sessionStatus} (expected WORKING). Sending may pause if WAHA is not connected.`,
     });
   } else {
     checks.push({
@@ -620,12 +620,12 @@ export function evaluatePreSendRisk(input: {
   // 2. Number age & warm-up status
   if (input.provider !== "CLOUD_API") {
     if (input.warmup.effectiveCap <= 0 && !input.warmup.isRestricted) {
-      score -= 35;
+      score -= 20;
       checks.push({
         id: "warmup_age",
         label: "Number Age & Warm-up",
-        status: "block",
-        detail: `Number is Day ${input.warmup.dayNumber} (${input.warmup.label}). Days 1–3 allow 0 campaign messages unless warm-up override is confirmed in WAHA Numbers.`,
+        status: "warn",
+        detail: `Number is Day ${input.warmup.dayNumber} (${input.warmup.label}). Recommended Days 1–3 limit is 0; if launched anyway, your session daily cap (${input.warmup.isOverridden ? input.warmup.effectiveCap : "configured cap"}) will apply.`,
       });
     } else if (input.warmup.stage === "NEW" || input.warmup.stage === "WARMING") {
       score -= 10;
@@ -708,12 +708,12 @@ export function evaluatePreSendRisk(input: {
   // 5. Message content (links, CAPS, variants, similarity)
   const analysis = analyzeMessageVariants(input.messages);
   if (analysis.hasLinks && input.blockLinksFirst && !input.allowLinksAfterReply) {
-    score -= 25;
+    score -= 20;
     checks.push({
       id: "message_links",
       label: "Message Links & Content",
-      status: "block",
-      detail: `Variant(s) #${analysis.linkIndices.join(", #")} contain URLs while "Block links in first message" is ON.`,
+      status: "warn",
+      detail: `Variant(s) #${analysis.linkIndices.join(", #")} contain URLs while "Block links in first message" is ON (messages with URLs will be skipped unless you uncheck that option).`,
     });
   } else if (analysis.warnings.length > 0) {
     score -= Math.min(20, analysis.warnings.length * 7);
@@ -748,12 +748,12 @@ export function evaluatePreSendRisk(input: {
     (input.presetId === "fast" || input.minDelaySec < 30) &&
     !input.warmup.fastAllowed
   ) {
-    score -= 30;
+    score -= 20;
     checks.push({
       id: "delay_preset",
       label: "Delay Preset vs Number Age",
-      status: "block",
-      detail: `Fast / <30s delay is blocked for numbers under ${FAST_PRESET_MIN_AGE_DAYS} days old (current: ${input.warmup.ageDays}d). Switch to Balanced or Ultra Safe.`,
+      status: "warn",
+      detail: `Fast / <30s delay is risky for numbers under ${FAST_PRESET_MIN_AGE_DAYS} days old (current: ${input.warmup.ageDays}d). Balanced or Ultra Safe is recommended.`,
     });
   } else if (input.presetId === "fast" || input.minDelaySec < 30) {
     score -= 12;
@@ -790,18 +790,18 @@ export function evaluatePreSendRisk(input: {
   }
 
   const clampedScore = Math.max(0, Math.min(100, score));
-  const blockers = checks.filter((c) => c.status === "block");
-  const warnings = checks.filter((c) => c.status === "warn");
+  const blockers: RiskCheckItem[] = [];
+  const warnings = checks.filter((c) => c.status === "warn" || c.status === "block");
 
   return {
     score: clampedScore,
     level:
-      blockers.length > 0 || clampedScore < 50
+      clampedScore < 50
         ? "HIGH_RISK"
         : warnings.length > 0 || clampedScore < 80
           ? "CAUTION"
           : "SAFE",
-    canLaunch: blockers.length === 0,
+    canLaunch: true,
     estimatedDays,
     checks,
     blockers,

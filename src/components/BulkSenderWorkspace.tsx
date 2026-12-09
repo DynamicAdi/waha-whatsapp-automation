@@ -1057,19 +1057,6 @@ export default function BulkSenderWorkspace() {
         ? selectedSessions
         : [selectedSession];
 
-    const activeSess = sessions.find((s) => s.name === pool[0]);
-    if (
-      startNow &&
-      provider === "WAHA" &&
-      activeSess &&
-      activeSess.status !== "WORKING"
-    ) {
-      setErrorBanner(
-        `Session "${pool[0]}" is currently ${activeSess.status}. Scan QR code in WAHA Numbers first.`
-      );
-      return;
-    }
-
     setLaunching(true);
     try {
       const res = await fetch("/api/campaigns", {
@@ -1125,6 +1112,7 @@ export default function BulkSenderWorkspace() {
             ? attachment.filename.trim() || null
             : null,
           startNow,
+          confirmWarnings: true,
         }),
       });
 
@@ -1143,9 +1131,14 @@ export default function BulkSenderWorkspace() {
         setActiveCampaign(data.campaign);
       }
 
+      const returnedWarnings = Array.isArray(data.warnings)
+        ? data.warnings
+        : [];
       setSuccessBanner(
         startNow
-          ? "Campaign launched with safety guards active!"
+          ? returnedWarnings.length > 0
+            ? `Campaign launched with warnings: ${returnedWarnings.join(" ")}`
+            : "Campaign launched with safety guards active!"
           : "Campaign saved as draft in PostgreSQL."
       );
     } catch {
@@ -2609,16 +2602,15 @@ export default function BulkSenderWorkspace() {
               <div className="grid grid-cols-3 gap-1.5">
                 {DELAY_PRESETS.map((preset) => {
                   const selected = activePresetId === preset.id;
-                  const blocked =
+                  const youngSessionWarn =
                     preset.id === "fast" && fastBlockedForSession;
                   return (
                     <button
                       key={preset.id}
                       type="button"
-                      disabled={blocked}
                       title={
-                        blocked
-                          ? `Blocked for numbers under ${FAST_PRESET_MIN_AGE_DAYS} days old`
+                        youngSessionWarn
+                          ? `Warning: risky for numbers under ${FAST_PRESET_MIN_AGE_DAYS} days old`
                           : preset.description
                       }
                       onClick={() => {
@@ -2628,7 +2620,7 @@ export default function BulkSenderWorkspace() {
                         setBatchPauseSec(preset.batchPauseSec);
                         setBatchPauseMaxSec(preset.batchPauseMaxSec);
                       }}
-                      className={`inline-flex items-center justify-center gap-1 rounded-xl border px-2 py-2 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                      className={`inline-flex items-center justify-center gap-1 rounded-xl border px-2 py-2 text-[11px] font-bold transition ${
                         selected
                           ? "border-[#0dbd7f] bg-[#0dbd7f] text-neutral-950"
                           : "border-neutral-200 bg-neutral-50 text-neutral-700 hover:border-[#0dbd7f]/60 hover:text-[#0dbd7f] dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-300 dark:hover:border-[#0dbd7f]/60 dark:hover:text-[#0dbd7f]"
@@ -2640,9 +2632,10 @@ export default function BulkSenderWorkspace() {
                   );
                 })}
               </div>
-              {fastBlockedForSession && (
-                <p className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-300">
-                  Fast preset is blocked for sessions under {FAST_PRESET_MIN_AGE_DAYS} days old (current: {currentEnrichedSession?.warmup.ageDays ?? 0}d).
+              {fastBlockedForSession && (activePresetId === "fast" || minDelaySec < 30) && (
+                <p className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-amber-600 dark:text-amber-300">
+                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                  Warning: Fast delays (&lt;30s) are risky for sessions under {FAST_PRESET_MIN_AGE_DAYS} days old (current: {currentEnrichedSession?.warmup.ageDays ?? 0}d).
                 </p>
               )}
               {(activePresetId === "fast" || minDelaySec < 30) &&
@@ -2997,9 +2990,9 @@ export default function BulkSenderWorkspace() {
               ))}
             </div>
 
-            {!riskReport.canLaunch && (
-              <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-300">
-                Resolve the blocked critical issue(s) above before launching.
+            {(riskReport.warnings.length > 0 || riskReport.blockers.length > 0) && (
+              <p className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-700 dark:text-amber-200">
+                Warnings detected above — you can still proceed to launch, or go back to adjust settings.
               </p>
             )}
 
@@ -3013,12 +3006,17 @@ export default function BulkSenderWorkspace() {
               </button>
               <button
                 type="button"
-                disabled={!riskReport.canLaunch || launching}
+                disabled={launching}
                 onClick={() => handleLaunchCampaign(true)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#0dbd7f] px-4 py-2 text-xs font-bold text-neutral-950 hover:bg-[#0aa870] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" />
-                {launching ? "Launching..." : "Confirm & Launch Campaign"}
+                {launching
+                  ? "Launching..."
+                  : riskReport.warnings.length > 0 ||
+                      riskReport.blockers.length > 0
+                    ? "Proceed & Launch Anyway"
+                    : "Confirm & Launch Campaign"}
               </button>
             </div>
           </div>

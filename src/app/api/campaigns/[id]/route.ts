@@ -74,7 +74,9 @@ export async function PATCH(
     switch (action) {
       case "start":
       case "resume": {
-        const res = await startCampaignRunner(id, user.userId);
+        const res = await startCampaignRunner(id, user.userId, {
+          bypassWarmup: body.confirmWarnings !== false,
+        });
         if (!res.started) {
           return NextResponse.json({ error: res.message }, { status: 400 });
         }

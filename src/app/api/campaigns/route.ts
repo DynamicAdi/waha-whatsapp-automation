@@ -218,8 +218,10 @@ export async function POST(request: Request) {
         : null;
 
     const startNow = body.startNow !== false;
+    const confirmWarnings = body.confirmWarnings === true;
+    const warnings: string[] = [];
 
-    // Server-side safety enforcement before launching
+    // Non-blocking safety warnings before launching
     if (provider !== "CLOUD_API") {
       for (const sName of uniqueSessions) {
         const sRow = await ensureSessionRecord(user.userId, sName);
@@ -233,29 +235,20 @@ export async function POST(request: Request) {
         });
 
         if (warmup.isRestricted) {
-          return NextResponse.json(
-            {
-              error: `Session "${sName}" is in Restriction Recovery Mode until ${sRow.restrictedUntil?.toLocaleDateString() ?? "further notice"}.`,
-            },
-            { status: 400 }
+          warnings.push(
+            `Session "${sName}" is marked in Restriction Recovery Mode.`
           );
         }
 
         if ((presetName === "fast" || minDelaySec < 30) && !warmup.fastAllowed) {
-          return NextResponse.json(
-            {
-              error: `Fast preset (<30s delay) is blocked for session "${sName}" (${warmup.ageDays} days old). Numbers must be at least ${FAST_PRESET_MIN_AGE_DAYS} days old.`,
-            },
-            { status: 400 }
+          warnings.push(
+            `Fast preset (<30s delay) is risky for session "${sName}" (${warmup.ageDays} days old; recommended ${FAST_PRESET_MIN_AGE_DAYS}+ days).`
           );
         }
 
         if (startNow && warmup.effectiveCap <= 0) {
-          return NextResponse.json(
-            {
-              error: `Session "${sName}" is in Days 1–3 warm-up (0 campaign messages/day). Wait until Day 4 or confirm warm-up override in WAHA Numbers.`,
-            },
-            { status: 400 }
+          warnings.push(
+            `Session "${sName}" is in Days 1–3 warm-up (recommended limit 0/day).`
           );
         }
       }
@@ -267,12 +260,8 @@ export async function POST(request: Request) {
       !allowLinksAfterReply &&
       messages.some((m) => containsUrl(m))
     ) {
-      return NextResponse.json(
-        {
-          error:
-            "Message contains a URL while 'Block links in first message' is enabled. Remove the link or change link handling settings.",
-        },
-        { status: 400 }
+      warnings.push(
+        "Message contains a URL while 'Block links in first message' is enabled (URL messages will be skipped unless disabled)."
       );
     }
 
@@ -487,7 +476,9 @@ export async function POST(request: Request) {
     });
 
     if (startNow) {
-      await startCampaignRunner(campaign.id, user.userId);
+      await startCampaignRunner(campaign.id, user.userId, {
+        bypassWarmup: confirmWarnings || warnings.length > 0,
+      });
     }
 
     const updated = await prisma.campaign.findUnique({
@@ -506,6 +497,7 @@ export async function POST(request: Request) {
           ...(updated ?? campaign),
           liveState: getRunnerLiveState(campaign.id),
         },
+        warnings,
       },
       { status: 201 }
     );
