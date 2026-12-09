@@ -166,6 +166,10 @@ function guessNameColumn(headers: string[]): string {
 export default function BulkSenderWorkspace() {
   const searchParams = useSearchParams();
   const initialListId = searchParams.get("listId");
+  const fromCampaignId = searchParams.get("fromCampaign");
+  const fromCampaignMode =
+    searchParams.get("mode") === "sent" ? "sent" : "pending";
+  const skipDefaultSessionRef = useRef(Boolean(fromCampaignId));
 
   const [sessions, setSessions] = useState<WahaSession[]>([]);
   const [enrichedSessions, setEnrichedSessions] = useState<
@@ -354,11 +358,13 @@ export default function BulkSenderWorkspace() {
         setSessions(list);
         setEnrichedSessions(enriched);
         setWahaError(null);
-        const working = list.find((s) => s.status === "WORKING");
-        if (working) {
-          setSelectedSession(working.name);
-        } else if (list.length > 0) {
-          setSelectedSession(list[0].name);
+        if (!skipDefaultSessionRef.current) {
+          const working = list.find((s) => s.status === "WORKING");
+          if (working) {
+            setSelectedSession(working.name);
+          } else if (list.length > 0) {
+            setSelectedSession(list[0].name);
+          }
         }
       } else {
         const errData = await sessRes.json().catch(() => ({}));
@@ -472,6 +478,163 @@ export default function BulkSenderWorkspace() {
       active = false;
     };
   }, [initialListId]);
+
+  useEffect(() => {
+    if (!fromCampaignId) return;
+    let active = true;
+    const statusFilter = fromCampaignMode === "sent" ? "SENT" : "PENDING";
+    fetch(
+      `/api/campaigns/${encodeURIComponent(fromCampaignId)}?includeMedia=1&recipientStatus=${statusFilter}`
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.campaign) return;
+        const c = data.campaign;
+
+        // 1. Load contacts with matching status (PENDING or SENT)
+        const loadedRecipients: QueuedRecipient[] = (
+          Array.isArray(c.recipients) ? c.recipients : []
+        ).map(
+          (r: {
+            phone: string;
+            name?: string | null;
+            variables?: Record<string, string> | null;
+          }) => ({
+            phone: r.phone,
+            name: r.name ?? null,
+            variables:
+              r.variables && typeof r.variables === "object"
+                ? (r.variables as Record<string, string>)
+                : {},
+            source: "CSV" as const,
+          })
+        );
+        setRecipients(loadedRecipients);
+        setSelectedListId(null);
+        setCsvIssues([]);
+
+        // Collect variable headers from loaded recipients
+        const headerSet = new Set<string>();
+        for (const r of loadedRecipients) {
+          if (r.variables) {
+            for (const k of Object.keys(r.variables)) {
+              if (k.trim()) headerSet.add(k.trim());
+            }
+          }
+        }
+        if (headerSet.size > 0) {
+          setCsvHeaders(Array.from(headerSet));
+        }
+
+        // 2. Load all message variants
+        if (Array.isArray(c.messages) && c.messages.length > 0) {
+          const cleanMsgs = c.messages.filter(
+            (m: unknown): m is string => typeof m === "string"
+          );
+          if (cleanMsgs.length > 0) {
+            setMessages(cleanMsgs);
+            setActiveMsgIndex(0);
+          }
+        }
+
+        // 3. Load campaign name & rest of campaign options
+        setCampaignName(
+          `${c.name} (${fromCampaignMode === "sent" ? "Restart" : "Resumed"})`
+        );
+        if (c.wahaSession) {
+          skipDefaultSessionRef.current = true;
+          setSelectedSession(c.wahaSession);
+        }
+        if (Array.isArray(c.sessions) && c.sessions.length > 1) {
+          setMultiSessionEnabled(true);
+          setSelectedSessions(c.sessions);
+          if (
+            c.loadSpreadMode === "WEIGHTED_AGE" ||
+            c.loadSpreadMode === "ROUND_ROBIN"
+          ) {
+            setLoadSpreadMode(c.loadSpreadMode);
+          }
+        } else {
+          setMultiSessionEnabled(false);
+          setSelectedSessions([]);
+        }
+        if (c.provider === "CLOUD_API" || c.provider === "WAHA") {
+          setProvider(c.provider);
+        }
+        if (c.cloudTemplateName) setCloudTemplateName(c.cloudTemplateName);
+        if (c.cloudTemplateLang) setCloudTemplateLang(c.cloudTemplateLang);
+        if (c.rotationMode === "RANDOM" || c.rotationMode === "ROUND_ROBIN") {
+          setRotationMode(c.rotationMode);
+        }
+        if (typeof c.minDelaySec === "number") setMinDelaySec(c.minDelaySec);
+        if (typeof c.maxDelaySec === "number") setMaxDelaySec(c.maxDelaySec);
+        if (typeof c.batchSize === "number") setBatchSize(c.batchSize);
+        if (typeof c.batchPauseSec === "number")
+          setBatchPauseSec(c.batchPauseSec);
+        if (typeof c.batchPauseMaxSec === "number")
+          setBatchPauseMaxSec(c.batchPauseMaxSec);
+        if (typeof c.simulateTyping === "boolean")
+          setSimulateTyping(c.simulateTyping);
+        if (typeof c.verifyNumber === "boolean")
+          setVerifyNumber(c.verifyNumber);
+        if (typeof c.linkPreview === "boolean") setLinkPreview(c.linkPreview);
+        if (typeof c.blockLinksFirst === "boolean")
+          setBlockLinksFirst(c.blockLinksFirst);
+        if (typeof c.allowLinksAfterReply === "boolean")
+          setAllowLinksAfterReply(c.allowLinksAfterReply);
+        if (typeof c.appendOptOut === "boolean")
+          setAppendOptOut(c.appendOptOut);
+        if (typeof c.optOutText === "string") setOptOutText(c.optOutText);
+        if (
+          c.skipMode === "OFF" ||
+          c.skipMode === "THIS_CAMPAIGN" ||
+          c.skipMode === "LAST_7_DAYS" ||
+          c.skipMode === "LAST_30_DAYS" ||
+          c.skipMode === "EVER"
+        ) {
+          setSkipMode(c.skipMode);
+        }
+        if (typeof c.maxConsecutiveFailures === "number") {
+          setMaxConsecutiveFailures(c.maxConsecutiveFailures);
+        }
+        if (typeof c.maxFailureRatePct === "number") {
+          setMaxFailureRatePct(c.maxFailureRatePct);
+        }
+        if (typeof c.respectContactTimezone === "boolean") {
+          setRespectContactTimezone(c.respectContactTimezone);
+        }
+
+        // 4. Load media attachment if present
+        if (c.mediaData || c.mediaUrl) {
+          setAttachment({
+            enabled: true,
+            source: c.mediaData ? "UPLOAD" : "URL",
+            mediaType: c.mediaType === "FILE" ? "FILE" : "IMAGE",
+            url: c.mediaUrl || "",
+            data: c.mediaData || "",
+            mimeType: c.mediaMimeType || "",
+            filename: c.mediaFilename || "",
+            sizeBytes: 0,
+          });
+        } else {
+          setAttachment(EMPTY_ATTACHMENT);
+        }
+
+        setSuccessBanner(
+          `Loaded ${loadedRecipients.length} ${statusFilter.toLowerCase()} contact(s), ${
+            Array.isArray(c.messages) ? c.messages.length : 1
+          } message variant(s), and all options from "${c.name}".`
+        );
+      })
+      .catch(() => {
+        if (active) {
+          setErrorBanner("Failed to load campaign data into sender.");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [fromCampaignId, fromCampaignMode]);
 
   const activeCampaignId = activeCampaign?.id;
   const activeCampaignStatus = activeCampaign?.status;

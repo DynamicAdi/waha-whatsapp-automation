@@ -10,7 +10,7 @@ import {
 } from "@/lib/campaign-runner";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   const user = await getSessionUser();
@@ -18,19 +18,30 @@ export async function GET(
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const { id } = await context.params;
+  const url = new URL(request.url);
+  const includeMedia = url.searchParams.get("includeMedia") === "1";
+  const recipientStatusParam = url.searchParams.get("recipientStatus");
+  const validStatusFilter =
+    recipientStatusParam === "PENDING" ||
+    recipientStatusParam === "SENT" ||
+    recipientStatusParam === "FAILED" ||
+    recipientStatusParam === "SKIPPED"
+      ? recipientStatusParam
+      : undefined;
 
   await reconcileOrphanedCampaigns(user.userId);
 
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: user.userId },
-    omit: { mediaData: true },
+    ...(includeMedia ? {} : { omit: { mediaData: true } }),
     include: {
       contactList: {
         select: { id: true, name: true, fileName: true, sourceType: true },
       },
       recipients: {
+        ...(validStatusFilter ? { where: { status: validStatusFilter } } : {}),
         orderBy: { createdAt: "asc" },
-        take: 1000,
+        ...(validStatusFilter ? {} : { take: 1000 }),
       },
     },
   });

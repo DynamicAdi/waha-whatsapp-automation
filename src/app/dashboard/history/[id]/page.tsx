@@ -9,6 +9,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  RotateCcw,
   Square,
 } from "lucide-react";
 
@@ -101,6 +102,23 @@ export default function CampaignDetailPage() {
     if (filter === "ALL") return campaign.recipients;
     return campaign.recipients.filter((r) => r.status === filter);
   }, [campaign, filter]);
+
+  const hasPendingContacts = useMemo(() => {
+    if (!campaign) return false;
+    return (
+      campaign.recipients.some((r) => r.status === "PENDING") ||
+      campaign.totalCount >
+        campaign.sentCount + campaign.failedCount + campaign.skippedCount
+    );
+  }, [campaign]);
+
+  const hasSentContacts = useMemo(() => {
+    if (!campaign) return false;
+    return (
+      campaign.recipients.some((r) => r.status === "SENT") ||
+      campaign.sentCount > 0
+    );
+  }, [campaign]);
 
   if (loading && !campaign) {
     return (
@@ -206,6 +224,26 @@ export default function CampaignDetailPage() {
             <Download className="h-3.5 w-3.5" />
             Export CSV
           </a>
+
+          {hasPendingContacts && (
+            <Link
+              href={`/dashboard?fromCampaign=${campaign.id}&mode=pending`}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#0dbd7f]/40 bg-[#0dbd7f]/10 px-3 py-1.5 text-xs font-bold text-[#0dbd7f] hover:bg-[#0dbd7f]/20"
+            >
+              <Play className="h-3.5 w-3.5" />
+              Resume Campaign
+            </Link>
+          )}
+
+          {hasSentContacts && (
+            <Link
+              href={`/dashboard?fromCampaign=${campaign.id}&mode=sent`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-[#0dbd7f] underline-offset-4 hover:text-[#0aa870] hover:underline"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Restart
+            </Link>
+          )}
         </div>
       </div>
 
