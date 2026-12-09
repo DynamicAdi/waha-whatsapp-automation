@@ -110,10 +110,16 @@ export async function PATCH(
           data: {
             failedCount: 0,
             status: "PAUSED",
+            pauseReason: null,
+            pauseType: null,
+            autoResumeAt: null,
             completedAt: null,
           },
         });
-        await startCampaignRunner(id, user.userId);
+        const res = await startCampaignRunner(id, user.userId);
+        if (!res.started) {
+          return NextResponse.json({ error: res.message }, { status: 400 });
+        }
         break;
       }
       default:

@@ -66,6 +66,7 @@ export async function POST(request: Request) {
         email: string | null;
         name: string | null;
         variables: Prisma.InputJsonValue | undefined;
+        tags: Prisma.InputJsonValue | undefined;
         source: string;
       }
     >();
@@ -75,6 +76,9 @@ export async function POST(request: Request) {
       const obj = item as Record<string, unknown>;
       const rawName = obj.name;
       const rawVars = obj.variables;
+      const rawTags = Array.isArray(obj.tags)
+        ? obj.tags.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+        : undefined;
       const src = obj.source;
 
       if (channel === "EMAIL") {
@@ -92,6 +96,7 @@ export async function POST(request: Request) {
               rawVars && typeof rawVars === "object"
                 ? (rawVars as Prisma.InputJsonValue)
                 : undefined,
+            tags: rawTags ? (rawTags as Prisma.InputJsonValue) : undefined,
             source: src === "MANUAL" ? "MANUAL" : "CSV",
           });
         }
@@ -112,6 +117,7 @@ export async function POST(request: Request) {
               rawVars && typeof rawVars === "object"
                 ? (rawVars as Prisma.InputJsonValue)
                 : undefined,
+            tags: rawTags ? (rawTags as Prisma.InputJsonValue) : undefined,
             source: src === "MANUAL" ? "MANUAL" : "CSV",
           });
         }

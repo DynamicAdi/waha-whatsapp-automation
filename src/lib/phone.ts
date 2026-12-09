@@ -102,9 +102,13 @@ export function toChatId(phoneDigits: string): string {
 
 /**
  * Resolves single-brace spintax like {Hi|Hello|Hey} while leaving {{variables}} untouched.
+ * Single-brace tokens containing '|' are resolved as spintax.
  */
 export function resolveSpintax(text: string): string {
-  return text.replace(/(?<!\{)\{([^{}]+)\}(?!\})/g, (_, inner: string) => {
+  return text.replace(/(?<!\{)\{([^{}]+)\}(?!\})/g, (full, inner: string) => {
+    if (!inner.includes("|")) {
+      return full;
+    }
     const options = inner.split("|").map((opt) => opt.trim());
     if (options.length === 0) return "";
     return options[Math.floor(Math.random() * options.length)] ?? "";
@@ -112,7 +116,8 @@ export function resolveSpintax(text: string): string {
 }
 
 /**
- * Replaces {{name}}, {{phone}}, and any custom {{column}} tokens from CSV variables,
+ * Replaces {{name}}, {{phone}}, {{company}}, {{custom1}}, {{custom2}} and any custom {{column}}
+ * as well as single-brace {name}, {company}, {custom1}, {custom2}, {phone} tokens from CSV variables,
  * then resolves any {option1|option2} spintax.
  */
 export function interpolateMessage(
@@ -137,8 +142,12 @@ export function interpolateMessage(
   lookup["phone"] = recipient.phone;
   lookup["number"] = recipient.phone;
   lookup["name"] = recipient.name?.trim() || lookup["name"] || "";
+  if (lookup["company"] === undefined) lookup["company"] = "";
+  if (lookup["custom1"] === undefined) lookup["custom1"] = "";
+  if (lookup["custom2"] === undefined) lookup["custom2"] = "";
 
-  const replaced = template.replace(
+  // 1. Replace double-brace variables: {{name}}, {{company}}, {{custom1}}, etc.
+  let replaced = template.replace(
     /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g,
     (_, key: string) => {
       const val = lookup[key.toLowerCase()];
@@ -146,8 +155,18 @@ export function interpolateMessage(
     }
   );
 
+  // 2. Replace single-brace variable tokens without '|': {name}, {company}, {custom1}, {custom2}
+  replaced = replaced.replace(
+    /(?<!\{)\{\s*([a-zA-Z0-9_.-]+)\s*\}(?!\})/g,
+    (full, key: string) => {
+      const val = lookup[key.toLowerCase()];
+      return val !== undefined ? val : full;
+    }
+  );
+
   if (options.deterministicPreview) {
-    return replaced.replace(/(?<!\{)\{([^{}]+)\}(?!\})/g, (_, inner: string) => {
+    return replaced.replace(/(?<!\{)\{([^{}]+)\}(?!\})/g, (full, inner: string) => {
+      if (!inner.includes("|")) return full;
       const choices = inner.split("|").map((o) => o.trim());
       return choices[0] ?? "";
     });

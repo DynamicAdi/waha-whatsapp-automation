@@ -16,12 +16,16 @@ interface RecipientLog {
   id: string;
   phone: string;
   name?: string | null;
+  assignedSession?: string | null;
   status: "PENDING" | "SENT" | "FAILED" | "SKIPPED";
+  skipReason?: string | null;
   messageUsed?: string | null;
   templateIndex?: number | null;
   wahaMessageId?: string | null;
   errorMessage?: string | null;
   sentAt?: string | null;
+  repliedAt?: string | null;
+  replyText?: string | null;
 }
 
 interface CampaignDetail {
@@ -37,8 +41,16 @@ interface CampaignDetail {
   batchPauseSec: number;
   totalCount: number;
   sentCount: number;
+  deliveredCount: number;
+  readCount: number;
   failedCount: number;
   skippedCount: number;
+  repliedCount: number;
+  optedOutCount: number;
+  notOnWaCount: number;
+  pauseReason?: string | null;
+  pauseType?: string | null;
+  autoResumeAt?: string | null;
   createdAt: string;
   recipients: RecipientLog[];
 }
@@ -197,6 +209,44 @@ export default function CampaignDetailPage() {
         </div>
       </div>
 
+      {campaign.pauseReason && (
+        <div
+          className={`rounded-2xl border p-4 text-xs font-medium ${
+            campaign.pauseType === "FAILURE_STOP" ||
+            campaign.pauseType === "KILL_SWITCH"
+              ? "border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-200"
+              : "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-200"
+          }`}
+        >
+          <p className="font-bold">
+            {campaign.pauseType === "FAILURE_STOP"
+              ? "Auto-Stopped on Trouble (Manual Resume Required)"
+              : "Campaign Paused"}
+          </p>
+          <p className="mt-0.5">{campaign.pauseReason}</p>
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+        {[
+          { label: "Sent", val: campaign.sentCount, cls: "text-[#0dbd7f]" },
+          { label: "Delivered", val: campaign.deliveredCount ?? 0, cls: "text-neutral-900 dark:text-white" },
+          { label: "Read", val: campaign.readCount ?? 0, cls: "text-sky-500" },
+          { label: "Replied", val: campaign.repliedCount ?? 0, cls: "text-[#0dbd7f]" },
+          { label: "Failed", val: campaign.failedCount, cls: "text-rose-500" },
+          { label: "Not on WA", val: campaign.notOnWaCount ?? 0, cls: "text-amber-500" },
+          { label: "Opted Out", val: campaign.optedOutCount ?? 0, cls: "text-rose-400" },
+        ].map((stat) => (
+          <div
+            key={stat.label}
+            className="rounded-xl border border-neutral-200 bg-white px-3 py-2.5 dark:border-[#242424] dark:bg-[#181818]"
+          >
+            <p className="text-[11px] text-neutral-500">{stat.label}</p>
+            <p className={`text-lg font-bold ${stat.cls}`}>{stat.val}</p>
+          </div>
+        ))}
+      </div>
+
       <div className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-xs dark:border-[#242424] dark:bg-[#181818]">
         <h2 className="mb-3 text-sm font-bold text-neutral-900 dark:text-white">
           Message Rotation Variants (
@@ -280,8 +330,15 @@ export default function CampaignDetailPage() {
                               : "bg-neutral-100 text-neutral-600 dark:bg-[#222222] dark:text-neutral-400"
                       }`}
                     >
-                      {r.status}
+                      {r.skipReason === "NOT_ON_WHATSAPP"
+                        ? "NOT ON WA"
+                        : r.status}
                     </span>
+                    {r.repliedAt && (
+                      <span className="ml-1 rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold text-sky-500">
+                        REPLIED
+                      </span>
+                    )}
                   </td>
                   <td className="px-4 py-2.5 text-neutral-500 dark:text-neutral-400">
                     {r.templateIndex !== null && r.templateIndex !== undefined
@@ -292,6 +349,11 @@ export default function CampaignDetailPage() {
                     {r.messageUsed && (
                       <p className="truncate" title={r.messageUsed}>
                         {r.messageUsed}
+                      </p>
+                    )}
+                    {r.replyText && (
+                      <p className="mt-0.5 text-[11px] font-medium text-sky-500">
+                        Reply: {r.replyText}
                       </p>
                     )}
                     {r.errorMessage && (

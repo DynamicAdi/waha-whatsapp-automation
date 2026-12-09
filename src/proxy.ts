@@ -8,6 +8,7 @@ const PUBLIC_PATHS = new Set([
   "/api/auth/login",
   "/api/auth/register",
   "/api/auth/logout",
+  "/api/waha/webhook",
 ]);
 
 export async function proxy(request: NextRequest) {

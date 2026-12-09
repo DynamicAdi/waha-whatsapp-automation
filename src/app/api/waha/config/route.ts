@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { recordAuditLog } from "@/lib/audit";
 import { getSessionUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import {
@@ -8,6 +9,12 @@ import {
   WahaApiError,
 } from "@/lib/waha";
 
+function maskSecret(val: string): string {
+  if (!val) return "";
+  if (val.length <= 8) return "••••••••";
+  return `${val.slice(0, 4)}••••••••${val.slice(-4)}`;
+}
+
 export async function GET() {
   const user = await getSessionUser();
   if (!user) {
@@ -15,15 +22,30 @@ export async function GET() {
   }
 
   const creds = await getUserWahaCredentials(user.userId);
+  const saved = await prisma.wahaConfig.findUnique({
+    where: { userId: user.userId },
+  });
+
   return NextResponse.json({
     config: {
       baseUrl: creds.baseUrl,
       hasApiKey: Boolean(creds.apiKey),
-      apiKeyMasked: creds.apiKey
-        ? `${creds.apiKey.slice(0, 4)}••••••••${creds.apiKey.slice(-4)}`
-        : "",
+      apiKeyMasked: maskSecret(creds.apiKey),
       defaultCountryCode: creds.defaultCountryCode,
       source: creds.source,
+      optOutKeywords:
+        saved?.optOutKeywords ?? "STOP,UNSUBSCRIBE,NOT INTERESTED",
+      optOutReplyMessage: saved?.optOutReplyMessage ?? "",
+      hasWebhookSecret: Boolean(saved?.webhookSecret),
+      webhookSecretMasked: maskSecret(saved?.webhookSecret ?? ""),
+      alertEmail: saved?.alertEmail ?? "",
+      hasTelegramToken: Boolean(saved?.telegramBotToken),
+      telegramBotTokenMasked: maskSecret(saved?.telegramBotToken ?? ""),
+      telegramChatId: saved?.telegramChatId ?? "",
+      hasCloudApiToken: Boolean(saved?.cloudApiToken),
+      cloudApiTokenMasked: maskSecret(saved?.cloudApiToken ?? ""),
+      cloudApiPhoneNumberId: saved?.cloudApiPhoneNumberId ?? "",
+      cloudApiVersion: saved?.cloudApiVersion ?? "v21.0",
     },
   });
 }
@@ -48,7 +70,10 @@ export async function PUT(request: Request) {
         ? body.name.trim()
         : "Primary VPS WAHA";
 
-    if (!baseUrl || (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://"))) {
+    if (
+      !baseUrl ||
+      (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://"))
+    ) {
       return NextResponse.json(
         { error: "Please provide a valid http:// or https:// WAHA Base URL." },
         { status: 400 }
@@ -59,12 +84,53 @@ export async function PUT(request: Request) {
       where: { userId: user.userId },
     });
 
-    // Keep existing API key if user leaves apiKey blank while editing URL
     const resolvedApiKey =
-      apiKeyInput ||
-      existing?.apiKey ||
-      process.env.WAHA_API_KEY ||
-      "";
+      apiKeyInput || existing?.apiKey || process.env.WAHA_API_KEY || "";
+
+    const optOutKeywords =
+      typeof body.optOutKeywords === "string" && body.optOutKeywords.trim()
+        ? body.optOutKeywords.trim()
+        : existing?.optOutKeywords ?? "STOP,UNSUBSCRIBE,NOT INTERESTED";
+
+    const optOutReplyMessage =
+      typeof body.optOutReplyMessage === "string"
+        ? body.optOutReplyMessage.trim()
+        : existing?.optOutReplyMessage ?? "";
+
+    const webhookSecret =
+      typeof body.webhookSecret === "string" && body.webhookSecret.trim()
+        ? body.webhookSecret.trim()
+        : existing?.webhookSecret ?? "";
+
+    const alertEmail =
+      typeof body.alertEmail === "string"
+        ? body.alertEmail.trim()
+        : existing?.alertEmail ?? "";
+
+    const telegramBotToken =
+      typeof body.telegramBotToken === "string" && body.telegramBotToken.trim()
+        ? body.telegramBotToken.trim()
+        : existing?.telegramBotToken ?? "";
+
+    const telegramChatId =
+      typeof body.telegramChatId === "string"
+        ? body.telegramChatId.trim()
+        : existing?.telegramChatId ?? "";
+
+    const cloudApiToken =
+      typeof body.cloudApiToken === "string" && body.cloudApiToken.trim()
+        ? body.cloudApiToken.trim()
+        : existing?.cloudApiToken ?? "";
+
+    const cloudApiPhoneNumberId =
+      typeof body.cloudApiPhoneNumberId === "string"
+        ? body.cloudApiPhoneNumberId.trim()
+        : existing?.cloudApiPhoneNumberId ?? "";
+
+    const cloudApiVersion =
+      typeof body.cloudApiVersion === "string" && body.cloudApiVersion.trim()
+        ? body.cloudApiVersion.trim()
+        : existing?.cloudApiVersion ?? "v21.0";
 
     const saved = await prisma.wahaConfig.upsert({
       where: { userId: user.userId },
@@ -73,6 +139,15 @@ export async function PUT(request: Request) {
         baseUrl,
         apiKey: resolvedApiKey,
         defaultCountryCode,
+        optOutKeywords,
+        optOutReplyMessage,
+        webhookSecret,
+        alertEmail,
+        telegramBotToken,
+        telegramChatId,
+        cloudApiToken,
+        cloudApiPhoneNumberId,
+        cloudApiVersion,
       },
       create: {
         userId: user.userId,
@@ -80,18 +155,45 @@ export async function PUT(request: Request) {
         baseUrl,
         apiKey: resolvedApiKey,
         defaultCountryCode,
+        optOutKeywords,
+        optOutReplyMessage,
+        webhookSecret,
+        alertEmail,
+        telegramBotToken,
+        telegramChatId,
+        cloudApiToken,
+        cloudApiPhoneNumberId,
+        cloudApiVersion,
       },
+    });
+
+    await recordAuditLog({
+      userId: user.userId,
+      action: "SETTING_CHANGE",
+      entityType: "WahaConfig",
+      entityId: saved.id,
+      details: { baseUrl, optOutKeywords },
     });
 
     return NextResponse.json({
       config: {
         baseUrl: saved.baseUrl,
         hasApiKey: Boolean(saved.apiKey),
-        apiKeyMasked: saved.apiKey
-          ? `${saved.apiKey.slice(0, 4)}••••••••${saved.apiKey.slice(-4)}`
-          : "",
+        apiKeyMasked: maskSecret(saved.apiKey),
         defaultCountryCode: saved.defaultCountryCode,
         source: "database",
+        optOutKeywords: saved.optOutKeywords,
+        optOutReplyMessage: saved.optOutReplyMessage,
+        hasWebhookSecret: Boolean(saved.webhookSecret),
+        webhookSecretMasked: maskSecret(saved.webhookSecret),
+        alertEmail: saved.alertEmail,
+        hasTelegramToken: Boolean(saved.telegramBotToken),
+        telegramBotTokenMasked: maskSecret(saved.telegramBotToken),
+        telegramChatId: saved.telegramChatId,
+        hasCloudApiToken: Boolean(saved.cloudApiToken),
+        cloudApiTokenMasked: maskSecret(saved.cloudApiToken),
+        cloudApiPhoneNumberId: saved.cloudApiPhoneNumberId,
+        cloudApiVersion: saved.cloudApiVersion,
       },
     });
   } catch (err) {

@@ -26,8 +26,15 @@ interface WhatsAppCampaignSummary {
   maxDelaySec: number;
   totalCount: number;
   sentCount: number;
+  deliveredCount?: number;
+  readCount?: number;
   failedCount: number;
   skippedCount: number;
+  repliedCount?: number;
+  optedOutCount?: number;
+  notOnWaCount?: number;
+  pauseReason?: string | null;
+  pauseType?: string | null;
   createdAt: string;
   contactList?: {
     id: string;
@@ -265,6 +272,12 @@ export default function HistoryPage() {
                             {c.contactList.name} ({c.contactList.sourceType})
                           </p>
                         )}
+                        {channelTab === "whatsapp" &&
+                          (c as WhatsAppCampaignSummary).pauseReason && (
+                            <p className="mt-0.5 max-w-xs truncate text-[10px] text-amber-600 dark:text-amber-300">
+                              {(c as WhatsAppCampaignSummary).pauseReason}
+                            </p>
+                          )}
                       </td>
                       <td className="px-4 py-3">
                         <span
@@ -306,6 +319,13 @@ export default function HistoryPage() {
                           <span className="ml-1.5 text-rose-500">
                             ({c.failedCount} failed)
                           </span>
+                        )}
+                        {channelTab === "whatsapp" && (
+                          <p className="mt-0.5 text-[10px] text-neutral-500">
+                            {(c as WhatsAppCampaignSummary).repliedCount ?? 0} replied ·{" "}
+                            {(c as WhatsAppCampaignSummary).notOnWaCount ?? 0} invalid ·{" "}
+                            {(c as WhatsAppCampaignSummary).optedOutCount ?? 0} opted out
+                          </p>
                         )}
                       </td>
                       <td className="px-4 py-3 text-neutral-500 dark:text-neutral-400">

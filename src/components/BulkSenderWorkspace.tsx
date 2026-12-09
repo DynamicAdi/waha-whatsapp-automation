@@ -46,6 +46,14 @@ import {
   normalizePhone,
   parseManualNumbers,
 } from "@/lib/phone";
+import {
+  analyzeMessageVariants,
+  DELAY_PRESETS,
+  FAST_PRESET_MIN_AGE_DAYS,
+  SKIP_MODE_OPTIONS,
+  type PreSendRiskReport,
+  type SkipMode,
+} from "@/lib/safety";
 
 interface WahaSession {
   name: string;
@@ -53,10 +61,33 @@ interface WahaSession {
   me?: { id?: string; pushName?: string } | null;
 }
 
+interface EnrichedSessionInfo {
+  sessionName: string;
+  wahaStatus: string;
+  sentToday: number;
+  dailyCap: number;
+  sendWindowStart: string;
+  sendWindowEnd: string;
+  timezone: string;
+  warmup: {
+    stage: "NEW" | "WARMING" | "MATURE";
+    label: string;
+    ageDays: number;
+    dayNumber: number;
+    recommendedCap: number;
+    effectiveCap: number;
+    isOverridden: boolean;
+    isRestricted: boolean;
+    inRecovery: boolean;
+    fastAllowed: boolean;
+  };
+}
+
 interface QueuedRecipient {
   phone: string;
   name?: string | null;
   variables?: Record<string, string>;
+  tags?: string[];
   source: "CSV" | "MANUAL";
 }
 
@@ -81,45 +112,27 @@ interface ActiveCampaign {
   name: string;
   wahaSession: string;
   status: "DRAFT" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELLED" | "FAILED";
+  pauseReason?: string | null;
+  pauseType?: string | null;
+  autoResumeAt?: string | null;
   totalCount: number;
   sentCount: number;
+  deliveredCount?: number;
+  readCount?: number;
   failedCount: number;
   skippedCount: number;
+  repliedCount?: number;
+  optedOutCount?: number;
+  notOnWaCount?: number;
   liveState?: {
     active: boolean;
     action: string;
     currentPhone?: string;
+    currentSession?: string;
     nextSendAt?: number;
     delaySeconds?: number;
   } | null;
 }
-
-const DELAY_PRESETS = [
-  {
-    id: "ultra_safe",
-    label: "Ultra Safe",
-    minDelaySec: 12,
-    maxDelaySec: 28,
-    batchSize: 20,
-    batchPauseSec: 90,
-  },
-  {
-    id: "balanced",
-    label: "Balanced",
-    minDelaySec: 8,
-    maxDelaySec: 18,
-    batchSize: 25,
-    batchPauseSec: 60,
-  },
-  {
-    id: "fast",
-    label: "Fast",
-    minDelaySec: 3,
-    maxDelaySec: 7,
-    batchSize: 40,
-    batchPauseSec: 30,
-  },
-] as const;
 
 function guessPhoneColumn(headers: string[]): string {
   const candidates = [
@@ -155,7 +168,18 @@ export default function BulkSenderWorkspace() {
   const initialListId = searchParams.get("listId");
 
   const [sessions, setSessions] = useState<WahaSession[]>([]);
+  const [enrichedSessions, setEnrichedSessions] = useState<
+    EnrichedSessionInfo[]
+  >([]);
   const [selectedSession, setSelectedSession] = useState("default");
+  const [multiSessionEnabled, setMultiSessionEnabled] = useState(false);
+  const [selectedSessions, setSelectedSessions] = useState<string[]>([]);
+  const [loadSpreadMode, setLoadSpreadMode] = useState<
+    "ROUND_ROBIN" | "WEIGHTED_AGE"
+  >("ROUND_ROBIN");
+  const [provider, setProvider] = useState<"WAHA" | "CLOUD_API">("WAHA");
+  const [cloudTemplateName, setCloudTemplateName] = useState("");
+  const [cloudTemplateLang, setCloudTemplateLang] = useState("en_US");
   const [defaultCountryCode, setDefaultCountryCode] = useState("");
   const [wahaError, setWahaError] = useState<string | null>(null);
   const [loadingSessions, setLoadingSessions] = useState(true);
@@ -169,6 +193,14 @@ export default function BulkSenderWorkspace() {
   const [nameCol, setNameCol] = useState("");
   const [csvIssues, setCsvIssues] = useState<CsvValidationIssue[]>([]);
   const [csvFixPrefix, setCsvFixPrefix] = useState("+91");
+  const [csvQualityReport, setCsvQualityReport] = useState<{
+    totalRows: number;
+    loaded: number;
+    fixed: number;
+    duplicatesSkipped: number;
+    rejected: number;
+  } | null>(null);
+  const [audienceTag, setAudienceTag] = useState("");
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
   const [savedLists, setSavedLists] = useState<SavedContactList[]>([]);
 
@@ -184,8 +216,8 @@ export default function BulkSenderWorkspace() {
     () => `Bulk Blast ${new Date().toLocaleDateString()}`
   );
   const [messages, setMessages] = useState<string[]>([
-    "*Hi {{name}}*, {hope you are doing great|hope your week is going well}! Wanted to share a quick update with you.",
-    "Hello {{name}}, reaching out with our _latest update_. Let us know if you have any questions!",
+    "{Hi|Hello|Hey} {{name}}, hope your week is going well! Wanted to share a quick update with you.",
+    "Hi there {{name}}, reaching out from our team regarding {{company}}. Would love to connect briefly.",
   ]);
   const [activeMsgIndex, setActiveMsgIndex] = useState(0);
   const [rotationMode, setRotationMode] = useState<"ROUND_ROBIN" | "RANDOM">(
@@ -200,23 +232,36 @@ export default function BulkSenderWorkspace() {
   });
   const activeTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Useful WhatsApp Automation Extras
+  // Safe Defaults (Priority 1 & 2)
   const [attachment, setAttachment] =
     useState<AttachmentValue>(EMPTY_ATTACHMENT);
-  const [linkPreview, setLinkPreview] = useState(true);
-  const [skipPreviouslySentDays, setSkipPreviouslySentDays] = useState(0);
+  const [linkPreview, setLinkPreview] = useState(false);
+  const [blockLinksFirst, setBlockLinksFirst] = useState(true);
+  const [allowLinksAfterReply, setAllowLinksAfterReply] = useState(false);
+  const [appendOptOut, setAppendOptOut] = useState(true);
+  const [optOutText, setOptOutText] = useState("Reply STOP to opt out.");
+  const [skipMode, setSkipMode] = useState<SkipMode>("LAST_30_DAYS");
 
   // Single Test Send
   const [testPhone, setTestPhone] = useState("");
   const [sendingTest, setSendingTest] = useState(false);
 
-  // Anti-Ban Delay & Safety Controls
-  const [minDelaySec, setMinDelaySec] = useState(8);
-  const [maxDelaySec, setMaxDelaySec] = useState(18);
-  const [batchSize, setBatchSize] = useState(25);
-  const [batchPauseSec, setBatchPauseSec] = useState(60);
+  // Anti-Ban Delay & Safety Controls (Balanced = 30-75s, 3-5m every 15)
+  const [minDelaySec, setMinDelaySec] = useState(30);
+  const [maxDelaySec, setMaxDelaySec] = useState(75);
+  const [batchSize, setBatchSize] = useState(15);
+  const [batchPauseSec, setBatchPauseSec] = useState(180);
+  const [batchPauseMaxSec, setBatchPauseMaxSec] = useState(300);
   const [simulateTyping, setSimulateTyping] = useState(true);
-  const [verifyNumber, setVerifyNumber] = useState(false);
+  const [verifyNumber, setVerifyNumber] = useState(true);
+  const [maxConsecutiveFailures, setMaxConsecutiveFailures] = useState(5);
+  const [maxFailureRatePct, setMaxFailureRatePct] = useState(30);
+  const [respectContactTimezone, setRespectContactTimezone] = useState(false);
+
+  // Pre-Send Risk Check Modal
+  const [riskModalOpen, setRiskModalOpen] = useState(false);
+  const [riskReport, setRiskReport] = useState<PreSendRiskReport | null>(null);
+  const [runningRiskCheck, setRunningRiskCheck] = useState(false);
 
   const [launching, setLaunching] = useState(false);
   const [savingList, setSavingList] = useState(false);
@@ -238,12 +283,29 @@ export default function BulkSenderWorkspace() {
     return found?.id ?? "custom";
   }, [minDelaySec, maxDelaySec, batchSize, batchPauseSec]);
 
+  const currentEnrichedSession = useMemo(() => {
+    return (
+      enrichedSessions.find((s) => s.sessionName === selectedSession) ?? null
+    );
+  }, [enrichedSessions, selectedSession]);
+
+  const fastBlockedForSession = useMemo(() => {
+    if (provider === "CLOUD_API") return false;
+    if (!currentEnrichedSession) return false;
+    return !currentEnrichedSession.warmup.fastAllowed;
+  }, [provider, currentEnrichedSession]);
+
+  const variantAnalysis = useMemo(
+    () => analyzeMessageVariants(messages),
+    [messages]
+  );
+
   function downloadDemoCsv() {
     const csvContent = [
-      "phone,name,company",
-      "+919876543210,Priya Sharma,Acme Labs",
-      "+14155550199,Marcus Lee,Northstar Co",
-      "+447700900123,Elena Vance,Beacon Studio",
+      "phone,name,company,custom1,custom2",
+      "+919876543210,Priya Sharma,Acme Labs,Demo,Q4",
+      "+14155550199,Marcus Lee,Northstar Co,Trial,Enterprise",
+      "+447700900123,Elena Vance,Beacon Studio,Partner,UK",
     ].join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -258,8 +320,12 @@ export default function BulkSenderWorkspace() {
 
   const loadInitialData = useCallback(async () => {
     try {
+      const tz =
+        typeof Intl !== "undefined"
+          ? Intl.DateTimeFormat().resolvedOptions().timeZone
+          : "";
       const [sessRes, cfgRes, listsRes, campsRes] = await Promise.all([
-        fetch("/api/waha/sessions"),
+        fetch(`/api/waha/sessions${tz ? `?tz=${encodeURIComponent(tz)}` : ""}`),
         fetch("/api/waha/config"),
         fetch("/api/contacts?channel=WHATSAPP"),
         fetch("/api/campaigns"),
@@ -280,7 +346,13 @@ export default function BulkSenderWorkspace() {
         const list: WahaSession[] = Array.isArray(sessData.sessions)
           ? sessData.sessions
           : [];
+        const enriched: EnrichedSessionInfo[] = Array.isArray(
+          sessData.enrichedSessions
+        )
+          ? sessData.enrichedSessions
+          : [];
         setSessions(list);
+        setEnrichedSessions(enriched);
         setWahaError(null);
         const working = list.find((s) => s.status === "WORKING");
         if (working) {
@@ -450,11 +522,16 @@ export default function BulkSenderWorkspace() {
     rows: Record<string, string>[],
     pCol: string,
     nCol: string,
-    fileNameForDisplay: string
+    fileNameForDisplay: string,
+    fixedCount = 0
   ) {
       if (!pCol || rows.length === 0) return;
       const issues: CsvValidationIssue[] = [];
       const candidateMapped: QueuedRecipient[] = [];
+      const parsedTags = audienceTag
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean);
 
       rows.forEach((row, idx) => {
         const rawPhone = String(row[pCol] ?? "").trim();
@@ -502,6 +579,7 @@ export default function BulkSenderWorkspace() {
           phone: normalized,
           name: nCol && row[nCol] ? String(row[nCol]).trim() : null,
           variables: vars,
+          tags: parsedTags.length > 0 ? parsedTags : undefined,
           source: "CSV",
         });
       });
@@ -509,6 +587,13 @@ export default function BulkSenderWorkspace() {
       if (issues.length > 0) {
         setCsvIssues(issues);
         setCsvFileName(null);
+        setCsvQualityReport({
+          totalRows: rows.length,
+          loaded: 0,
+          fixed: fixedCount,
+          duplicatesSkipped: 0,
+          rejected: issues.length,
+        });
         // Do NOT upload/queue CSV rows until resolved; keep only manual rows
         setRecipients((prev) => prev.filter((r) => r.source === "MANUAL"));
         setErrorBanner(
@@ -517,9 +602,19 @@ export default function BulkSenderWorkspace() {
         return;
       }
 
+      const uniqueCount = new Set(candidateMapped.map((c) => c.phone)).size;
+      const duplicatesSkipped = Math.max(0, candidateMapped.length - uniqueCount);
+
       setCsvIssues([]);
       setErrorBanner(null);
       setCsvFileName(fileNameForDisplay);
+      setCsvQualityReport({
+        totalRows: rows.length,
+        loaded: uniqueCount,
+        fixed: fixedCount,
+        duplicatesSkipped,
+        rejected: 0,
+      });
       setRecipients((prev) => {
         const manualOnly = prev.filter((r) => r.source === "MANUAL");
         const seen = new Set(manualOnly.map((r) => r.phone));
@@ -533,7 +628,7 @@ export default function BulkSenderWorkspace() {
         return [...uniqueCsv, ...manualOnly];
       });
       setSuccessBanner(
-        `CSV validated! Loaded ${candidateMapped.length} international numbers from "${fileNameForDisplay}".`
+        `CSV validated! Loaded ${uniqueCount} numbers (${duplicatesSkipped} duplicate(s) skipped, ${fixedCount} fixed).`
       );
   }
 
@@ -568,9 +663,11 @@ export default function BulkSenderWorkspace() {
 
   function handleResolveCsvWithPrefix() {
     if (!phoneCol || csvRawRows.length === 0) return;
+    let fixedCount = 0;
     const fixedRows = csvRawRows.map((row) => {
       const raw = String(row[phoneCol] ?? "").trim();
       if (!raw || isExplicitInternationalPhone(raw)) return row;
+      fixedCount++;
       return {
         ...row,
         [phoneCol]: applyInternationalPrefix(raw, csvFixPrefix),
@@ -581,7 +678,8 @@ export default function BulkSenderWorkspace() {
       fixedRows,
       phoneCol,
       nameCol,
-      csvFileName || "resolved-contacts.csv"
+      csvFileName || "resolved-contacts.csv",
+      fixedCount
     );
   }
 
@@ -866,6 +964,60 @@ export default function BulkSenderWorkspace() {
     }
   }
 
+  async function handleOpenRiskCheck() {
+    setErrorBanner(null);
+    setSuccessBanner(null);
+
+    if (csvIssues.length > 0) {
+      setErrorBanner(
+        "Resolve the CSV international format errors before launching."
+      );
+      return;
+    }
+
+    const cleanMessages = messages.map((m) => m.trim()).filter(Boolean);
+    if (cleanMessages.length === 0) {
+      setErrorBanner("Add at least one non-empty message template.");
+      return;
+    }
+    if (recipients.length === 0) {
+      setErrorBanner("Add at least one recipient via CSV or Manual entry.");
+      return;
+    }
+
+    setRunningRiskCheck(true);
+    try {
+      const res = await fetch("/api/campaigns/risk-check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          wahaSession: selectedSession,
+          provider,
+          presetName: activePresetId,
+          minDelaySec,
+          verifyNumber,
+          blockLinksFirst,
+          allowLinksAfterReply,
+          linkPreview,
+          skipMode,
+          messages: cleanMessages,
+          phones: recipients.map((r) => r.phone),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.report) {
+        setRiskReport(data.report);
+        setRiskModalOpen(true);
+      } else {
+        setErrorBanner(data.error || "Failed to evaluate pre-send risk.");
+      }
+    } catch {
+      setErrorBanner("Network error evaluating pre-send risk.");
+    } finally {
+      setRunningRiskCheck(false);
+    }
+  }
+
   async function handleLaunchCampaign(startNow: boolean) {
     setErrorBanner(null);
     setSuccessBanner(null);
@@ -900,10 +1052,20 @@ export default function BulkSenderWorkspace() {
       return;
     }
 
-    const activeSess = sessions.find((s) => s.name === selectedSession);
-    if (startNow && activeSess && activeSess.status !== "WORKING") {
+    const pool =
+      multiSessionEnabled && selectedSessions.length > 0
+        ? selectedSessions
+        : [selectedSession];
+
+    const activeSess = sessions.find((s) => s.name === pool[0]);
+    if (
+      startNow &&
+      provider === "WAHA" &&
+      activeSess &&
+      activeSess.status !== "WORKING"
+    ) {
       setErrorBanner(
-        `Session "${selectedSession}" is currently ${activeSess.status}. Scan QR code in WAHA Numbers first.`
+        `Session "${pool[0]}" is currently ${activeSess.status}. Scan QR code in WAHA Numbers first.`
       );
       return;
     }
@@ -916,7 +1078,15 @@ export default function BulkSenderWorkspace() {
         body: JSON.stringify({
           name:
             campaignName.trim() || `Campaign ${new Date().toLocaleTimeString()}`,
-          wahaSession: selectedSession,
+          wahaSession: pool[0],
+          sessions: pool,
+          loadSpreadMode:
+            multiSessionEnabled && pool.length > 1 ? loadSpreadMode : "SINGLE",
+          provider,
+          cloudTemplateName:
+            provider === "CLOUD_API" ? cloudTemplateName : null,
+          cloudTemplateLang:
+            provider === "CLOUD_API" ? cloudTemplateLang : "en_US",
           contactListId: selectedListId,
           recipients: selectedListId ? undefined : recipients,
           csvFileName,
@@ -924,13 +1094,23 @@ export default function BulkSenderWorkspace() {
           defaultCountryCode,
           messages: cleanMessages,
           rotationMode,
+          presetName: activePresetId,
           minDelaySec,
           maxDelaySec,
           batchSize,
           batchPauseSec,
+          batchPauseMaxSec,
           simulateTyping,
           verifyNumber,
           linkPreview,
+          blockLinksFirst,
+          allowLinksAfterReply,
+          appendOptOut,
+          optOutText,
+          skipMode,
+          maxConsecutiveFailures,
+          maxFailureRatePct,
+          respectContactTimezone,
           mediaUrl:
             hasAttachment && attachment.source === "URL"
               ? attachment.url.trim()
@@ -944,7 +1124,6 @@ export default function BulkSenderWorkspace() {
           mediaFilename: hasAttachment
             ? attachment.filename.trim() || null
             : null,
-          skipPreviouslySentDays,
           startNow,
         }),
       });
@@ -955,6 +1134,7 @@ export default function BulkSenderWorkspace() {
         return;
       }
 
+      setRiskModalOpen(false);
       const detailRes = await fetch(`/api/campaigns/${data.campaign.id}`);
       if (detailRes.ok) {
         const detailData = await detailRes.json();
@@ -965,7 +1145,7 @@ export default function BulkSenderWorkspace() {
 
       setSuccessBanner(
         startNow
-          ? "Campaign launched! Messages are sending with anti-ban delays."
+          ? "Campaign launched with safety guards active!"
           : "Campaign saved as draft in PostgreSQL."
       );
     } catch {
@@ -999,7 +1179,7 @@ export default function BulkSenderWorkspace() {
   }
 
   const availableTokens = useMemo(() => {
-    const base = new Set(["name", "phone"]);
+    const base = new Set(["name", "company", "custom1", "custom2", "phone"]);
     for (const h of csvHeaders) {
       if (h.trim()) base.add(h.trim());
     }
@@ -1151,6 +1331,25 @@ export default function BulkSenderWorkspace() {
                 </span>
               </div>
 
+              {activeCampaign.status === "PAUSED" &&
+                activeCampaign.pauseReason && (
+                  <div
+                    className={`mt-2 rounded-xl border px-3 py-2 text-xs font-medium ${
+                      activeCampaign.pauseType === "FAILURE_STOP" ||
+                      activeCampaign.pauseType === "KILL_SWITCH"
+                        ? "border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-200"
+                        : "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-200"
+                    }`}
+                  >
+                    <strong>
+                      {activeCampaign.pauseType === "FAILURE_STOP"
+                        ? "Auto-Stopped on Trouble: "
+                        : "Paused: "}
+                    </strong>
+                    {activeCampaign.pauseReason}
+                  </div>
+                )}
+
               {activeCampaign.status === "RUNNING" &&
                 activeCampaign.liveState && (
                   <p className="mt-1.5 flex items-center gap-2 text-xs font-medium text-neutral-600 dark:text-neutral-300">
@@ -1249,7 +1448,7 @@ export default function BulkSenderWorkspace() {
                 style={{ width: `${progressPct}%` }}
               />
             </div>
-            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               <div className="rounded-xl border border-[#0dbd7f]/25 bg-[#0dbd7f]/10 px-3 py-2">
                 <p className="text-[11px] font-medium text-[#0dbd7f]">Sent</p>
                 <p className="text-lg font-bold text-neutral-950 dark:text-white">
@@ -1266,9 +1465,25 @@ export default function BulkSenderWorkspace() {
               </div>
               <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 px-3 py-2">
                 <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                  Skipped
+                  Not on WA
                 </p>
                 <p className="text-lg font-bold text-amber-950 dark:text-white">
+                  {activeCampaign.notOnWaCount ?? 0}
+                </p>
+              </div>
+              <div className="rounded-xl border border-sky-500/20 bg-sky-500/10 px-3 py-2">
+                <p className="text-[11px] font-medium text-sky-700 dark:text-sky-300">
+                  Replied
+                </p>
+                <p className="text-lg font-bold text-sky-950 dark:text-white">
+                  {activeCampaign.repliedCount ?? 0}
+                </p>
+              </div>
+              <div className="rounded-xl border border-neutral-200 bg-neutral-100 px-3 py-2 dark:border-[#262626] dark:bg-[#111111]">
+                <p className="text-[11px] font-medium text-neutral-600 dark:text-neutral-400">
+                  Skipped
+                </p>
+                <p className="text-lg font-bold text-neutral-900 dark:text-white">
                   {activeCampaign.skippedCount}
                 </p>
               </div>
@@ -1325,39 +1540,208 @@ export default function BulkSenderWorkspace() {
               </div>
             </div>
 
-            {sessions.length > 0 ? (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">
-                    Active Session
-                  </label>
-                  <select
-                    value={selectedSession}
-                    onChange={(e) => setSelectedSession(e.target.value)}
-                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 focus:border-[#0dbd7f] focus:outline-none focus:ring-2 focus:ring-[#0dbd7f]/20 dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-100"
-                  >
-                    {sessions.map((s) => (
-                      <option key={s.name} value={s.name}>
-                        {s.name} ({s.status})
-                        {s.me?.id ? ` — ${s.me.id.replace("@c.us", "")}` : ""}
+            {sessions.length > 0 || provider === "CLOUD_API" ? (
+              <div className="space-y-3">
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">
+                      Messaging Provider
+                    </label>
+                    <select
+                      value={provider}
+                      onChange={(e) =>
+                        setProvider(
+                          e.target.value === "CLOUD_API" ? "CLOUD_API" : "WAHA"
+                        )
+                      }
+                      className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 focus:border-[#0dbd7f] focus:outline-none dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-100"
+                    >
+                      <option value="WAHA">WAHA (Warm / Consent)</option>
+                      <option value="CLOUD_API">
+                        Official Cloud API (Cold / Scale)
                       </option>
-                    ))}
-                  </select>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">
+                      Active Session
+                    </label>
+                    <select
+                      value={selectedSession}
+                      onChange={(e) => setSelectedSession(e.target.value)}
+                      className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 focus:border-[#0dbd7f] focus:outline-none focus:ring-2 focus:ring-[#0dbd7f]/20 dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-100"
+                    >
+                      {sessions.map((s) => (
+                        <option key={s.name} value={s.name}>
+                          {s.name} ({s.status})
+                          {s.me?.id ? ` — ${s.me.id.replace("@c.us", "")}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">
+                      Default Country Code (editable)
+                    </label>
+                    <input
+                      type="text"
+                      value={defaultCountryCode}
+                      onChange={(e) =>
+                        setDefaultCountryCode(e.target.value.replace(/\D/g, ""))
+                      }
+                      placeholder="e.g. 91 or 1 (optional)"
+                      className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-[#0dbd7f] focus:outline-none focus:ring-2 focus:ring-[#0dbd7f]/20 dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-100 dark:placeholder:text-neutral-500"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">
-                    Default Country Code (editable)
-                  </label>
-                  <input
-                    type="text"
-                    value={defaultCountryCode}
-                    onChange={(e) =>
-                      setDefaultCountryCode(e.target.value.replace(/\D/g, ""))
-                    }
-                    placeholder="e.g. 91 or 1 (optional)"
-                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-[#0dbd7f] focus:outline-none focus:ring-2 focus:ring-[#0dbd7f]/20 dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-100 dark:placeholder:text-neutral-500"
-                  />
-                </div>
+
+                {provider === "WAHA" && currentEnrichedSession && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-xs dark:border-[#262626] dark:bg-[#111111]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          currentEnrichedSession.warmup.stage === "MATURE"
+                            ? "bg-[#0dbd7f]/15 text-[#0dbd7f]"
+                            : currentEnrichedSession.warmup.stage === "WARMING"
+                              ? "bg-amber-500/15 text-amber-600 dark:text-amber-300"
+                              : "bg-sky-500/15 text-sky-600 dark:text-sky-300"
+                        }`}
+                      >
+                        {currentEnrichedSession.warmup.label} · Day{" "}
+                        {currentEnrichedSession.warmup.dayNumber}
+                      </span>
+                      <span className="text-neutral-600 dark:text-neutral-300">
+                        Today:{" "}
+                        <strong>
+                          {currentEnrichedSession.sentToday} /{" "}
+                          {currentEnrichedSession.warmup.effectiveCap}
+                        </strong>{" "}
+                        msgs
+                      </span>
+                      <span className="text-neutral-500">
+                        Window: {currentEnrichedSession.sendWindowStart}–
+                        {currentEnrichedSession.sendWindowEnd} (
+                        {currentEnrichedSession.timezone})
+                      </span>
+                    </div>
+                    <Link
+                      href="/dashboard/sessions"
+                      className="font-semibold text-[#0dbd7f] hover:underline"
+                    >
+                      Edit Caps &amp; Window
+                    </Link>
+                  </div>
+                )}
+
+                {provider === "WAHA" && sessions.length > 1 && (
+                  <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-xs dark:border-[#262626] dark:bg-[#111111]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="flex cursor-pointer items-center gap-2 font-semibold text-neutral-700 dark:text-neutral-200">
+                        <input
+                          type="checkbox"
+                          checked={multiSessionEnabled}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setMultiSessionEnabled(checked);
+                            if (checked && selectedSessions.length === 0) {
+                              setSelectedSessions(
+                                sessions
+                                  .filter((s) => s.status === "WORKING")
+                                  .map((s) => s.name)
+                              );
+                            }
+                          }}
+                          className="h-4 w-4 accent-[#0dbd7f]"
+                        />
+                        Multi-Session Load Spreading (split contacts across numbers)
+                      </label>
+                      {multiSessionEnabled && (
+                        <select
+                          value={loadSpreadMode}
+                          onChange={(e) =>
+                            setLoadSpreadMode(
+                              e.target.value === "WEIGHTED_AGE"
+                                ? "WEIGHTED_AGE"
+                                : "ROUND_ROBIN"
+                            )
+                          }
+                          className="rounded-lg border border-neutral-300 bg-white px-2 py-1 text-[11px] font-semibold dark:border-[#2e2e2e] dark:bg-[#181818]"
+                        >
+                          <option value="ROUND_ROBIN">Round-Robin</option>
+                          <option value="WEIGHTED_AGE">
+                            Weighted by Remaining Cap / Age
+                          </option>
+                        </select>
+                      )}
+                    </div>
+                    {multiSessionEnabled && (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {sessions.map((s) => {
+                          const checked = selectedSessions.includes(s.name);
+                          return (
+                            <label
+                              key={s.name}
+                              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                                checked
+                                  ? "border-[#0dbd7f] bg-[#0dbd7f]/15 text-[#0dbd7f]"
+                                  : "border-neutral-200 bg-white text-neutral-600 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-300"
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedSessions((prev) =>
+                                      Array.from(new Set([...prev, s.name]))
+                                    );
+                                  } else {
+                                    setSelectedSessions((prev) =>
+                                      prev.filter((x) => x !== s.name)
+                                    );
+                                  }
+                                }}
+                                className="hidden"
+                              />
+                              {s.name} ({s.status})
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {provider === "CLOUD_API" && (
+                  <div className="grid gap-3 rounded-xl border border-neutral-200 bg-neutral-50 p-3 sm:grid-cols-2 dark:border-[#262626] dark:bg-[#111111]">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">
+                        Approved Template Name (optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={cloudTemplateName}
+                        onChange={(e) => setCloudTemplateName(e.target.value)}
+                        placeholder="hello_world or promo_v1 (blank = text)"
+                        className="w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-400">
+                        Template Language Code
+                      </label>
+                      <input
+                        type="text"
+                        value={cloudTemplateLang}
+                        onChange={(e) => setCloudTemplateLang(e.target.value)}
+                        placeholder="en_US"
+                        className="w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-4 text-center text-xs text-neutral-600 dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-400">
@@ -1500,6 +1884,56 @@ export default function BulkSenderWorkspace() {
                     }}
                   />
                 </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-medium text-neutral-500">
+                    Optional Segment / Tag:
+                  </span>
+                  <input
+                    type="text"
+                    value={audienceTag}
+                    onChange={(e) => setAudienceTag(e.target.value)}
+                    placeholder="e.g. warm-leads, vip (comma-separated)"
+                    className="min-w-52 flex-1 rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-100"
+                  />
+                </div>
+
+                {csvQualityReport && (
+                  <div className="grid grid-cols-4 gap-2 rounded-xl border border-[#0dbd7f]/25 bg-[#0dbd7f]/5 p-2.5 text-center text-[11px]">
+                    <div>
+                      <span className="block text-[10px] text-neutral-500">
+                        Loaded
+                      </span>
+                      <strong className="text-[#0dbd7f]">
+                        {csvQualityReport.loaded}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-neutral-500">
+                        Fixed
+                      </span>
+                      <strong className="text-sky-500">
+                        {csvQualityReport.fixed}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-neutral-500">
+                        Duplicates Skipped
+                      </span>
+                      <strong className="text-amber-500">
+                        {csvQualityReport.duplicatesSkipped}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-neutral-500">
+                        Rejected
+                      </span>
+                      <strong className="text-rose-500">
+                        {csvQualityReport.rejected}
+                      </strong>
+                    </div>
+                  </div>
+                )}
 
                 {/* Blocking CSV International Format Error & +91 Suggestion Box */}
                 {csvIssues.length > 0 && (
@@ -2105,6 +2539,20 @@ export default function BulkSenderWorkspace() {
                     />
                   </div>
                 </div>
+
+                {variantAnalysis.warnings.length > 0 && (
+                  <div className="space-y-1 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+                    <p className="flex items-center gap-1.5 font-bold">
+                      <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
+                      Message Variation &amp; Spam-Trigger Warnings
+                    </p>
+                    <ul className="list-disc space-y-0.5 pl-4 text-[11px]">
+                      {variantAnalysis.warnings.map((w, i) => (
+                        <li key={i}>{w}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -2161,17 +2609,26 @@ export default function BulkSenderWorkspace() {
               <div className="grid grid-cols-3 gap-1.5">
                 {DELAY_PRESETS.map((preset) => {
                   const selected = activePresetId === preset.id;
+                  const blocked =
+                    preset.id === "fast" && fastBlockedForSession;
                   return (
                     <button
                       key={preset.id}
                       type="button"
+                      disabled={blocked}
+                      title={
+                        blocked
+                          ? `Blocked for numbers under ${FAST_PRESET_MIN_AGE_DAYS} days old`
+                          : preset.description
+                      }
                       onClick={() => {
                         setMinDelaySec(preset.minDelaySec);
                         setMaxDelaySec(preset.maxDelaySec);
                         setBatchSize(preset.batchSize);
                         setBatchPauseSec(preset.batchPauseSec);
+                        setBatchPauseMaxSec(preset.batchPauseMaxSec);
                       }}
-                      className={`inline-flex items-center justify-center gap-1 rounded-xl border px-2 py-2 text-[11px] font-bold transition ${
+                      className={`inline-flex items-center justify-center gap-1 rounded-xl border px-2 py-2 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-45 ${
                         selected
                           ? "border-[#0dbd7f] bg-[#0dbd7f] text-neutral-950"
                           : "border-neutral-200 bg-neutral-50 text-neutral-700 hover:border-[#0dbd7f]/60 hover:text-[#0dbd7f] dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-300 dark:hover:border-[#0dbd7f]/60 dark:hover:text-[#0dbd7f]"
@@ -2183,6 +2640,18 @@ export default function BulkSenderWorkspace() {
                   );
                 })}
               </div>
+              {fastBlockedForSession && (
+                <p className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-300">
+                  Fast preset is blocked for sessions under {FAST_PRESET_MIN_AGE_DAYS} days old (current: {currentEnrichedSession?.warmup.ageDays ?? 0}d).
+                </p>
+              )}
+              {(activePresetId === "fast" || minDelaySec < 30) &&
+                !fastBlockedForSession && (
+                  <p className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-amber-600 dark:text-amber-300">
+                    <AlertTriangle className="h-3 w-3 shrink-0" />
+                    Warning: Fast delays (&lt;30s) carry higher WhatsApp restriction risk.
+                  </p>
+                )}
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -2240,22 +2709,20 @@ export default function BulkSenderWorkspace() {
                   min={0}
                   max={7200}
                   value={batchPauseSec}
-                  onChange={(e) => setBatchPauseSec(Number(e.target.value) || 0)}
+                  onChange={(e) => {
+                    const v = Number(e.target.value) || 0;
+                    setBatchPauseSec(v);
+                    setBatchPauseMaxSec(Math.max(v, batchPauseMaxSec));
+                  }}
                   className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 focus:border-[#0dbd7f] focus:outline-none dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-100"
                 />
+                <span className="text-[10px] text-neutral-400">
+                  up to {Math.round(batchPauseMaxSec / 60)}m random
+                </span>
               </div>
             </div>
 
             <div className="space-y-2.5 rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-[#262626] dark:bg-[#111111]">
-              <label className="flex cursor-pointer items-center justify-between gap-2 text-xs font-medium text-neutral-700 dark:text-neutral-300">
-                <span>Simulate Typing Indicator</span>
-                <input
-                  type="checkbox"
-                  checked={simulateTyping}
-                  onChange={(e) => setSimulateTyping(e.target.checked)}
-                  className="h-4 w-4 rounded border-neutral-300 accent-[#0dbd7f]"
-                />
-              </label>
               <label className="flex cursor-pointer items-center justify-between gap-2 text-xs font-medium text-neutral-700 dark:text-neutral-300">
                 <span>Verify Number Exists First</span>
                 <input
@@ -2265,6 +2732,46 @@ export default function BulkSenderWorkspace() {
                   className="h-4 w-4 rounded border-neutral-300 accent-[#0dbd7f]"
                 />
               </label>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                  Skip Already Messaged
+                </span>
+                <select
+                  value={skipMode}
+                  onChange={(e) => setSkipMode(e.target.value as SkipMode)}
+                  className="rounded-lg border border-neutral-300 bg-white px-2 py-1 text-[11px] font-semibold text-neutral-800 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-200"
+                >
+                  {SKIP_MODE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <label className="flex cursor-pointer items-center justify-between gap-2 text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                <span>Block Links in First Message</span>
+                <input
+                  type="checkbox"
+                  checked={blockLinksFirst}
+                  onChange={(e) => setBlockLinksFirst(e.target.checked)}
+                  className="h-4 w-4 rounded border-neutral-300 accent-[#0dbd7f]"
+                />
+              </label>
+
+              {blockLinksFirst && (
+                <label className="flex cursor-pointer items-center justify-between gap-2 pl-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+                  <span>Allow links if contact replied previously</span>
+                  <input
+                    type="checkbox"
+                    checked={allowLinksAfterReply}
+                    onChange={(e) => setAllowLinksAfterReply(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-neutral-300 accent-[#0dbd7f]"
+                  />
+                </label>
+              )}
+
               <label className="flex cursor-pointer items-center justify-between gap-2 text-xs font-medium text-neutral-700 dark:text-neutral-300">
                 <span>Generate URL Link Preview</span>
                 <input
@@ -2274,22 +2781,76 @@ export default function BulkSenderWorkspace() {
                   className="h-4 w-4 rounded border-neutral-300 accent-[#0dbd7f]"
                 />
               </label>
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <span className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
-                  Skip Already Messaged
-                </span>
-                <select
-                  value={skipPreviouslySentDays}
-                  onChange={(e) =>
-                    setSkipPreviouslySentDays(Number(e.target.value) || 0)
-                  }
-                  className="rounded-lg border border-neutral-300 bg-white px-2 py-1 text-[11px] font-semibold text-neutral-800 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-200"
-                >
-                  <option value={0}>Off</option>
-                  <option value={7}>Last 7 days</option>
-                  <option value={30}>Last 30 days</option>
-                  <option value={90}>Last 90 days</option>
-                </select>
+
+              <label className="flex cursor-pointer items-center justify-between gap-2 text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                <span>Simulate Typing Indicator (Length-Scaled)</span>
+                <input
+                  type="checkbox"
+                  checked={simulateTyping}
+                  onChange={(e) => setSimulateTyping(e.target.checked)}
+                  className="h-4 w-4 rounded border-neutral-300 accent-[#0dbd7f]"
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between gap-2 text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                <span>Append Opt-Out Line</span>
+                <input
+                  type="checkbox"
+                  checked={appendOptOut}
+                  onChange={(e) => setAppendOptOut(e.target.checked)}
+                  className="h-4 w-4 rounded border-neutral-300 accent-[#0dbd7f]"
+                />
+              </label>
+              {appendOptOut && (
+                <input
+                  type="text"
+                  value={optOutText}
+                  onChange={(e) => setOptOutText(e.target.value)}
+                  className="w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-[11px] text-neutral-700 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-300"
+                />
+              )}
+
+              <label className="flex cursor-pointer items-center justify-between gap-2 text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                <span>Respect Contact Timezone</span>
+                <input
+                  type="checkbox"
+                  checked={respectContactTimezone}
+                  onChange={(e) => setRespectContactTimezone(e.target.checked)}
+                  className="h-4 w-4 rounded border-neutral-300 accent-[#0dbd7f]"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-2 border-t border-neutral-200 pt-2 dark:border-[#242424]">
+                <div>
+                  <label className="block text-[10px] text-neutral-500">
+                    Auto-Stop Consec. Fails
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={maxConsecutiveFailures}
+                    onChange={(e) =>
+                      setMaxConsecutiveFailures(Number(e.target.value) || 5)
+                    }
+                    className="mt-0.5 w-full rounded-lg border border-neutral-300 bg-white px-2 py-1 text-xs dark:border-[#2e2e2e] dark:bg-[#181818]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-neutral-500">
+                    Auto-Stop Fail Rate (%)
+                  </label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={100}
+                    value={maxFailureRatePct}
+                    onChange={(e) =>
+                      setMaxFailureRatePct(Number(e.target.value) || 30)
+                    }
+                    className="mt-0.5 w-full rounded-lg border border-neutral-300 bg-white px-2 py-1 text-xs dark:border-[#2e2e2e] dark:bg-[#181818]"
+                  />
+                </div>
               </div>
             </div>
 
@@ -2345,12 +2906,21 @@ export default function BulkSenderWorkspace() {
             <div className="space-y-2">
               <button
                 type="button"
-                disabled={launching || recipients.length === 0 || csvIssues.length > 0}
-                onClick={() => handleLaunchCampaign(true)}
+                disabled={
+                  launching ||
+                  runningRiskCheck ||
+                  recipients.length === 0 ||
+                  csvIssues.length > 0
+                }
+                onClick={handleOpenRiskCheck}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0dbd7f] px-4 py-3 text-sm font-bold text-neutral-950 transition hover:bg-[#0aa870] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Send className="h-4 w-4" />
-                {launching ? "Starting Campaign..." : "Launch Bulk Campaign"}
+                {runningRiskCheck
+                  ? "Running Pre-Send Check..."
+                  : launching
+                    ? "Starting Campaign..."
+                    : "Review Risk & Launch"}
               </button>
               <button
                 type="button"
@@ -2364,6 +2934,96 @@ export default function BulkSenderWorkspace() {
           </section>
         </div>
       </div>
+
+      {/* Pre-Send Risk Check Modal */}
+      {riskModalOpen && riskReport && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-xl space-y-4 rounded-2xl border border-neutral-200 bg-white p-6 shadow-2xl dark:border-[#2a2a2a] dark:bg-[#181818]">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-neutral-900 dark:text-white">
+                  Pre-Send Safety &amp; Risk Check
+                </h3>
+                <p className="text-xs text-neutral-500">
+                  Estimated completion: ~{riskReport.estimatedDays} day(s)
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <span
+                  className={`rounded-full px-3 py-1 text-xs font-bold ${
+                    riskReport.level === "SAFE"
+                      ? "bg-[#0dbd7f]/15 text-[#0dbd7f]"
+                      : riskReport.level === "CAUTION"
+                        ? "bg-amber-500/15 text-amber-600 dark:text-amber-300"
+                        : "bg-rose-500/15 text-rose-600 dark:text-rose-300"
+                  }`}
+                >
+                  Score: {riskReport.score}/100 ({riskReport.level})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRiskModalOpen(false)}
+                  className="text-neutral-400 hover:text-neutral-700 dark:hover:text-white"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="max-h-80 space-y-2 overflow-y-auto">
+              {riskReport.checks.map((item) => (
+                <div
+                  key={item.id}
+                  className={`rounded-xl border p-3 text-xs ${
+                    item.status === "block"
+                      ? "border-rose-500/40 bg-rose-500/10 text-rose-800 dark:text-rose-200"
+                      : item.status === "warn"
+                        ? "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-200"
+                        : "border-neutral-200 bg-neutral-50 text-neutral-700 dark:border-[#262626] dark:bg-[#111111] dark:text-neutral-300"
+                  }`}
+                >
+                  <div className="flex items-center justify-between font-bold">
+                    <span>{item.label}</span>
+                    <span className="uppercase text-[10px]">
+                      {item.status === "block"
+                        ? "Blocked"
+                        : item.status === "warn"
+                          ? "Warning"
+                          : "Passed"}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] opacity-90">{item.detail}</p>
+                </div>
+              ))}
+            </div>
+
+            {!riskReport.canLaunch && (
+              <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-300">
+                Resolve the blocked critical issue(s) above before launching.
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setRiskModalOpen(false)}
+                className="rounded-xl border border-neutral-300 px-4 py-2 text-xs font-semibold text-neutral-700 dark:border-[#2e2e2e] dark:text-neutral-300"
+              >
+                Back to Edit
+              </button>
+              <button
+                type="button"
+                disabled={!riskReport.canLaunch || launching}
+                onClick={() => handleLaunchCampaign(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0dbd7f] px-4 py-2 text-xs font-bold text-neutral-950 hover:bg-[#0aa870] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5" />
+                {launching ? "Launching..." : "Confirm & Launch Campaign"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

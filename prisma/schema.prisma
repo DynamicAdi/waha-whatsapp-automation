@@ -24,30 +24,70 @@ enum RecipientStatus {
 }
 
 model User {
-  id             String          @id @default(cuid())
-  email          String          @unique
-  name           String
-  passwordHash   String
-  role           String          @default("admin")
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
-  wahaConfigs    WahaConfig[]
-  smtpConfigs    SmtpConfig[]
-  contactLists   ContactList[]
-  campaigns      Campaign[]
-  emailCampaigns EmailCampaign[]
+  id                 String              @id @default(cuid())
+  email              String              @unique
+  name               String
+  passwordHash       String
+  role               String              @default("admin")
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  wahaConfigs        WahaConfig[]
+  smtpConfigs        SmtpConfig[]
+  wahaSessions       WahaSession[]
+  contactLists       ContactList[]
+  campaigns          Campaign[]
+  emailCampaigns     EmailCampaign[]
+  messageLogs        MessageLog[]
+  doNotContacts      DoNotContact[]
+  notificationAlerts NotificationAlert[]
+  auditLogs          AuditLog[]
 }
 
 model WahaConfig {
-  id                 String   @id @default(cuid())
-  userId             String   @unique
-  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name               String   @default("Primary VPS WAHA")
-  baseUrl            String
-  apiKey             String
-  defaultCountryCode String   @default("")
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  id                    String   @id @default(cuid())
+  userId                String   @unique
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name                  String   @default("Primary VPS WAHA")
+  baseUrl               String
+  apiKey                String
+  defaultCountryCode    String   @default("")
+  optOutKeywords        String   @default("STOP,UNSUBSCRIBE,NOT INTERESTED")
+  optOutReplyMessage    String   @default("")
+  webhookSecret         String   @default("")
+  alertEmail            String   @default("")
+  telegramBotToken      String   @default("")
+  telegramChatId        String   @default("")
+  cloudApiToken         String   @default("")
+  cloudApiPhoneNumberId String   @default("")
+  cloudApiVersion       String   @default("v21.0")
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}
+
+model WahaSession {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionName     String
+  phoneNumber     String?
+  provider        String    @default("WAHA")
+  connectedAt     DateTime?
+  dailyCap        Int       @default(30)
+  warmupOverride  Boolean   @default(false)
+  status          String    @default("UNKNOWN")
+  restrictedUntil DateTime?
+  recoveryUntil   DateTime?
+  sendWindowStart String    @default("10:00")
+  sendWindowEnd   String    @default("19:00")
+  timezone        String    @default("Asia/Kolkata")
+  skipSundays     Boolean   @default(false)
+  holidayDates    Json?
+  lastCheckedAt   DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([userId, sessionName])
+  @@index([userId])
 }
 
 model SmtpConfig {
@@ -92,15 +132,18 @@ model ContactList {
 }
 
 model Contact {
-  id            String      @id @default(cuid())
-  contactListId String
-  contactList   ContactList @relation(fields: [contactListId], references: [id], onDelete: Cascade)
-  phone         String      @default("")
-  email         String?
-  name          String?
-  variables     Json?
-  source        String      @default("CSV")
-  createdAt     DateTime    @default(now())
+  id             String      @id @default(cuid())
+  contactListId  String
+  contactList    ContactList @relation(fields: [contactListId], references: [id], onDelete: Cascade)
+  phone          String      @default("")
+  email          String?
+  name           String?
+  variables      Json?
+  tags           Json?
+  lastMessagedAt DateTime?
+  onWhatsApp     Boolean?
+  source         String      @default("CSV")
+  createdAt      DateTime    @default(now())
 
   @@index([contactListId])
   @@index([phone])
@@ -108,60 +151,161 @@ model Contact {
 }
 
 model Campaign {
-  id             String              @id @default(cuid())
-  userId         String
-  user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  contactListId  String?
-  contactList    ContactList?        @relation(fields: [contactListId], references: [id], onDelete: SetNull)
-  name           String
-  wahaSession    String              @default("default")
-  status         CampaignStatus      @default(DRAFT)
-  messages       Json
-  rotationMode   String              @default("ROUND_ROBIN")
-  minDelaySec    Int                 @default(8)
-  maxDelaySec    Int                 @default(18)
-  batchSize      Int                 @default(25)
-  batchPauseSec  Int                 @default(60)
+  id                     String              @id @default(cuid())
+  userId                 String
+  user                   User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contactListId          String?
+  contactList            ContactList?        @relation(fields: [contactListId], references: [id], onDelete: SetNull)
+  name                   String
+  wahaSession            String              @default("default")
+  sessions               Json?
+  loadSpreadMode         String              @default("SINGLE")
+  provider               String              @default("WAHA")
+  cloudTemplateName      String?
+  cloudTemplateLang      String?
+  status                 CampaignStatus      @default(DRAFT)
+  messages               Json
+  rotationMode           String              @default("ROUND_ROBIN")
+  presetName             String              @default("balanced")
+  minDelaySec            Int                 @default(30)
+  maxDelaySec            Int                 @default(75)
+  batchSize              Int                 @default(15)
+  batchPauseSec          Int                 @default(180)
+  batchPauseMaxSec       Int                 @default(300)
   simulateTyping         Boolean             @default(true)
-  verifyNumber           Boolean             @default(false)
-  linkPreview            Boolean             @default(true)
+  verifyNumber           Boolean             @default(true)
+  linkPreview            Boolean             @default(false)
+  blockLinksFirst        Boolean             @default(true)
+  allowLinksAfterReply   Boolean             @default(false)
+  appendOptOut           Boolean             @default(true)
+  optOutText             String              @default("Reply STOP to opt out.")
+  skipMode               String              @default("LAST_30_DAYS")
+  maxConsecutiveFailures Int                 @default(5)
+  maxFailureRatePct      Int                 @default(30)
+  respectContactTimezone Boolean             @default(false)
+  pauseReason            String?
+  pauseType              String?
+  autoResumeAt           DateTime?
   mediaUrl               String?
   mediaData              String?
   mediaMimeType          String?
   mediaType              String?
   mediaFilename          String?
-  skipPreviouslySentDays Int                 @default(0)
+  skipPreviouslySentDays Int                 @default(30)
   totalCount             Int                 @default(0)
-  sentCount      Int                 @default(0)
-  failedCount    Int                 @default(0)
-  skippedCount   Int                 @default(0)
-  startedAt      DateTime?
-  completedAt    DateTime?
-  createdAt      DateTime            @default(now())
-  updatedAt      DateTime            @updatedAt
-  recipients     CampaignRecipient[]
+  sentCount              Int                 @default(0)
+  deliveredCount         Int                 @default(0)
+  readCount              Int                 @default(0)
+  failedCount            Int                 @default(0)
+  skippedCount           Int                 @default(0)
+  repliedCount           Int                 @default(0)
+  optedOutCount          Int                 @default(0)
+  notOnWaCount           Int                 @default(0)
+  startedAt              DateTime?
+  completedAt            DateTime?
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+  recipients             CampaignRecipient[]
 
   @@index([userId, createdAt(sort: Desc)])
   @@index([status])
+  @@index([status, autoResumeAt])
 }
 
 model CampaignRecipient {
-  id            String          @id @default(cuid())
-  campaignId    String
-  campaign      Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  phone         String
-  name          String?
-  variables     Json?
-  status        RecipientStatus @default(PENDING)
-  messageUsed   String?
-  templateIndex Int?
-  wahaMessageId String?
-  errorMessage  String?
-  sentAt        DateTime?
-  createdAt     DateTime        @default(now())
+  id              String          @id @default(cuid())
+  campaignId      String
+  campaign        Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  phone           String
+  name            String?
+  variables       Json?
+  assignedSession String?
+  status          RecipientStatus @default(PENDING)
+  skipReason      String?
+  messageUsed     String?
+  templateIndex   Int?
+  wahaMessageId   String?
+  errorMessage    String?
+  sentAt          DateTime?
+  deliveredAt     DateTime?
+  readAt          DateTime?
+  repliedAt       DateTime?
+  replyText       String?
+  optedOutAt      DateTime?
+  createdAt       DateTime        @default(now())
 
   @@index([campaignId, status])
   @@index([phone])
+  @@index([wahaMessageId])
+}
+
+model MessageLog {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionName   String
+  contactNumber String
+  campaignId    String?
+  variantIndex  Int?
+  status        String
+  error         String?
+  wahaMessageId String?
+  sentAt        DateTime  @default(now())
+  deliveredAt   DateTime?
+  readAt        DateTime?
+  repliedAt     DateTime?
+  replyText     String?
+  optedOutAt    DateTime?
+
+  @@index([userId, sessionName, contactNumber, sentAt])
+  @@index([userId, sessionName, sentAt])
+  @@index([campaignId])
+  @@index([wahaMessageId])
+}
+
+model DoNotContact {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  number      String
+  sessionName String?
+  reason      String   @default("OPT_OUT")
+  sourceText  String?
+  createdAt   DateTime @default(now())
+
+  @@unique([userId, number])
+  @@index([userId, createdAt(sort: Desc)])
+}
+
+model NotificationAlert {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type          String
+  title         String
+  message       String
+  sessionName   String?
+  contactNumber String?
+  campaignId    String?
+  isRead        Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  @@index([userId, isRead, createdAt(sort: Desc)])
+}
+
+model AuditLog {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  action        String
+  entityType    String?
+  entityId      String?
+  sessionName   String?
+  contactNumber String?
+  details       Json?
+  createdAt     DateTime @default(now())
+
+  @@index([userId, createdAt(sort: Desc)])
 }
 
 model EmailCampaign {

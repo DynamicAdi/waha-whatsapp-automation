@@ -34,24 +34,38 @@ export async function GET(
   const header = [
     "phone",
     "name",
+    "assigned_session",
     "status",
+    "skip_reason",
     "template_index",
     "message_used",
     "waha_message_id",
     "error_message",
     "sent_at",
+    "delivered_at",
+    "read_at",
+    "replied_at",
+    "reply_text",
+    "opted_out_at",
   ].join(",");
 
   const rows = campaign.recipients.map((r) =>
     [
       csvEscape(r.phone),
       csvEscape(r.name),
+      csvEscape(r.assignedSession || campaign.wahaSession),
       csvEscape(r.status),
+      csvEscape(r.skipReason),
       csvEscape(r.templateIndex !== null ? r.templateIndex + 1 : ""),
       csvEscape(r.messageUsed),
       csvEscape(r.wahaMessageId),
       csvEscape(r.errorMessage),
       csvEscape(r.sentAt ? r.sentAt.toISOString() : ""),
+      csvEscape(r.deliveredAt ? r.deliveredAt.toISOString() : ""),
+      csvEscape(r.readAt ? r.readAt.toISOString() : ""),
+      csvEscape(r.repliedAt ? r.repliedAt.toISOString() : ""),
+      csvEscape(r.replyText),
+      csvEscape(r.optedOutAt ? r.optedOutAt.toISOString() : ""),
     ].join(",")
   );
 

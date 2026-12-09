@@ -20,6 +20,23 @@ export default function SettingsPage() {
   const [apiKeyMasked, setApiKeyMasked] = useState("");
   const [defaultCountryCode, setDefaultCountryCode] = useState("");
   const [configSource, setConfigSource] = useState("env");
+  const [optOutKeywords, setOptOutKeywords] = useState(
+    "STOP,UNSUBSCRIBE,NOT INTERESTED"
+  );
+  const [optOutReplyMessage, setOptOutReplyMessage] = useState("");
+  const [webhookSecret, setWebhookSecret] = useState("");
+  const [webhookSecretMasked, setWebhookSecretMasked] = useState("");
+  const [alertEmail, setAlertEmail] = useState("");
+  const [telegramBotToken, setTelegramBotToken] = useState("");
+  const [telegramBotTokenMasked, setTelegramBotTokenMasked] = useState("");
+  const [telegramChatId, setTelegramChatId] = useState("");
+  const [cloudApiToken, setCloudApiToken] = useState("");
+  const [cloudApiTokenMasked, setCloudApiTokenMasked] = useState("");
+  const [cloudApiPhoneNumberId, setCloudApiPhoneNumberId] = useState("");
+  const [cloudApiVersion, setCloudApiVersion] = useState("v21.0");
+  const [webhookUrlPreview, setWebhookUrlPreview] = useState(
+    "http://host.docker.internal:3080/api/waha/webhook"
+  );
 
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -68,6 +85,20 @@ export default function SettingsPage() {
         setApiKeyMasked(data.config?.apiKeyMasked || "");
         setDefaultCountryCode(data.config?.defaultCountryCode || "");
         setConfigSource(data.config?.source || "env");
+        setOptOutKeywords(
+          data.config?.optOutKeywords || "STOP,UNSUBSCRIBE,NOT INTERESTED"
+        );
+        setOptOutReplyMessage(data.config?.optOutReplyMessage || "");
+        setWebhookSecretMasked(data.config?.webhookSecretMasked || "");
+        setAlertEmail(data.config?.alertEmail || "");
+        setTelegramBotTokenMasked(data.config?.telegramBotTokenMasked || "");
+        setTelegramChatId(data.config?.telegramChatId || "");
+        setCloudApiTokenMasked(data.config?.cloudApiTokenMasked || "");
+        setCloudApiPhoneNumberId(data.config?.cloudApiPhoneNumberId || "");
+        setCloudApiVersion(data.config?.cloudApiVersion || "v21.0");
+      }
+      if (typeof window !== "undefined") {
+        setWebhookUrlPreview(`${window.location.origin}/api/waha/webhook`);
       }
       if (smtpRes.ok) {
         const s = await smtpRes.json();
@@ -108,6 +139,15 @@ export default function SettingsPage() {
           baseUrl,
           apiKey,
           defaultCountryCode,
+          optOutKeywords,
+          optOutReplyMessage,
+          webhookSecret,
+          alertEmail,
+          telegramBotToken,
+          telegramChatId,
+          cloudApiToken,
+          cloudApiPhoneNumberId,
+          cloudApiVersion,
         }),
       });
       const data = await res.json();
@@ -116,9 +156,15 @@ export default function SettingsPage() {
         return;
       }
       setApiKey("");
+      setWebhookSecret("");
+      setTelegramBotToken("");
+      setCloudApiToken("");
       setApiKeyMasked(data.config?.apiKeyMasked || "");
+      setWebhookSecretMasked(data.config?.webhookSecretMasked || "");
+      setTelegramBotTokenMasked(data.config?.telegramBotTokenMasked || "");
+      setCloudApiTokenMasked(data.config?.cloudApiTokenMasked || "");
       setConfigSource("database");
-      setMessage("WAHA server credentials saved to PostgreSQL.");
+      setMessage("WAHA, webhook, opt-out & alert settings saved to PostgreSQL.");
     } catch {
       setError("Network error saving settings.");
     } finally {
@@ -347,6 +393,145 @@ export default function SettingsPage() {
               placeholder="e.g. 91 or 1"
               className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 focus:border-[#0dbd7f] focus:outline-none dark:border-[#2e2e2e] dark:bg-[#111111] dark:text-neutral-100"
             />
+          </div>
+
+          <div className="sm:col-span-2 rounded-xl border border-neutral-200 bg-neutral-50 p-4 space-y-3 dark:border-[#262626] dark:bg-[#111111]">
+            <p className="text-xs font-bold text-neutral-800 dark:text-white">
+              WAHA Webhook, Opt-Out Keywords &amp; Session Health Alerts
+            </p>
+            <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+              Set <code className="font-mono text-[#0dbd7f]">WHATSAPP_HOOK_URL={webhookUrlPreview}</code> and{" "}
+              <code className="font-mono text-[#0dbd7f]">WHATSAPP_HOOK_EVENTS=message.any,message.ack,session.status</code> in WAHA Docker to enable opt-outs, reply detection, and delivery receipts.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  Opt-Out Keywords (comma-separated)
+                </label>
+                <input
+                  type="text"
+                  value={optOutKeywords}
+                  onChange={(e) => setOptOutKeywords(e.target.value)}
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  Optional Auto-Reply on Opt-Out
+                </label>
+                <input
+                  type="text"
+                  value={optOutReplyMessage}
+                  onChange={(e) => setOptOutReplyMessage(e.target.value)}
+                  placeholder="Leave blank for silent opt-out"
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  Webhook Secret (optional, header X-Webhook-Secret)
+                </label>
+                <input
+                  type="password"
+                  value={webhookSecret}
+                  onChange={(e) => setWebhookSecret(e.target.value)}
+                  placeholder={
+                    webhookSecretMasked
+                      ? `Saved (${webhookSecretMasked})`
+                      : "Optional shared secret"
+                  }
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  Alert Email (when session disconnects / auto-stops)
+                </label>
+                <input
+                  type="email"
+                  value={alertEmail}
+                  onChange={(e) => setAlertEmail(e.target.value)}
+                  placeholder="alerts@yourdomain.com"
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  Telegram Bot Token (optional alerts)
+                </label>
+                <input
+                  type="password"
+                  value={telegramBotToken}
+                  onChange={(e) => setTelegramBotToken(e.target.value)}
+                  placeholder={
+                    telegramBotTokenMasked
+                      ? `Saved (${telegramBotTokenMasked})`
+                      : "123456:ABC-DEF..."
+                  }
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  Telegram Chat ID
+                </label>
+                <input
+                  type="text"
+                  value={telegramChatId}
+                  onChange={(e) => setTelegramChatId(e.target.value)}
+                  placeholder="-1001234567890"
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="sm:col-span-2 rounded-xl border border-neutral-200 bg-neutral-50 p-4 space-y-3 dark:border-[#262626] dark:bg-[#111111]">
+            <p className="text-xs font-bold text-neutral-800 dark:text-white">
+              Official WhatsApp Cloud API (Optional — for Cold / Marketing Scale)
+            </p>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  Graph API Access Token
+                </label>
+                <input
+                  type="password"
+                  value={cloudApiToken}
+                  onChange={(e) => setCloudApiToken(e.target.value)}
+                  placeholder={
+                    cloudApiTokenMasked
+                      ? `Saved (${cloudApiTokenMasked})`
+                      : "EAAG..."
+                  }
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  Phone Number ID
+                </label>
+                <input
+                  type="text"
+                  value={cloudApiPhoneNumberId}
+                  onChange={(e) => setCloudApiPhoneNumberId(e.target.value)}
+                  placeholder="10523..."
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  Graph API Version
+                </label>
+                <input
+                  type="text"
+                  value={cloudApiVersion}
+                  onChange={(e) => setCloudApiVersion(e.target.value)}
+                  placeholder="v21.0"
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 dark:border-[#2e2e2e] dark:bg-[#181818] dark:text-neutral-100"
+                />
+              </div>
+            </div>
           </div>
         </div>
 

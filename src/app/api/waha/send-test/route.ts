@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import { interpolateMessage, normalizePhone, toChatId } from "@/lib/phone";
 import {
   getUserWahaCredentials,
@@ -40,13 +41,25 @@ export async function POST(request: Request) {
       typeof body.mediaFilename === "string" && body.mediaFilename.trim()
         ? body.mediaFilename.trim()
         : null;
-    const linkPreview = body.linkPreview !== false;
+    const linkPreview = body.linkPreview === true;
 
     const creds = await getUserWahaCredentials(user.userId);
     const phone = normalizePhone(rawPhone, creds.defaultCountryCode);
     if (!phone) {
       return NextResponse.json(
         { error: "Enter a valid phone number (with international code)." },
+        { status: 400 }
+      );
+    }
+
+    const dnc = await prisma.doNotContact.findUnique({
+      where: { userId_number: { userId: user.userId, number: phone } },
+    });
+    if (dnc) {
+      return NextResponse.json(
+        {
+          error: `Number +${phone} is on your Do Not Contact list (${dnc.reason}). Remove it before sending.`,
+        },
         { status: 400 }
       );
     }
