@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -13,7 +14,6 @@ import {
   LucideMessagesCircle,
   Mail,
   Menu,
-  MessageSquareText,
   Moon,
   OctagonAlert,
   Plus,
@@ -327,12 +327,17 @@ export default function AppShell({
           href="/dashboard"
           className="flex h-14 items-center gap-2.5 border-b border-neutral-200 px-4 dark:border-[#242424]"
         >
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0dbd7f] text-neutral-950">
-            <MessageSquareText className="h-4 w-4" />
-          </div>
+          <Image
+            src="/logo.png"
+            alt="Arinova WA"
+            width={32}
+            height={32}
+            unoptimized
+            className="h-8 w-8 shrink-0 rounded-lg object-cover"
+          />
           <div className="flex min-w-0 flex-1 items-center justify-between gap-1.5">
             <p className="truncate text-sm font-bold tracking-tight text-neutral-900 dark:text-white">
-              AriWa
+              Arinova WA
             </p>
             <span className="rounded bg-[#0dbd7f]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#0dbd7f]">
               SAFE
@@ -421,11 +426,16 @@ export default function AppShell({
           <aside className="relative z-10 flex w-64 flex-col border-r border-neutral-200 bg-white shadow-2xl dark:border-[#242424] dark:bg-[#161616]">
             <div className="flex h-14 items-center justify-between border-b border-neutral-200 px-4 dark:border-[#242424]">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0dbd7f] text-neutral-950">
-                  <MessageSquareText className="h-4 w-4" />
-                </div>
+                <Image
+                  src="/logo.png"
+                  alt="Arinova WA"
+                  width={32}
+                  height={32}
+                  unoptimized
+                  className="h-8 w-8 shrink-0 rounded-lg object-cover"
+                />
                 <span className="text-sm font-bold text-neutral-900 dark:text-white">
-                  AriWa
+                  Arinova WA
                 </span>
               </div>
               <button

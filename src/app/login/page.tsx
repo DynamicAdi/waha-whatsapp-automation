@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -7,7 +8,6 @@ import {
   EyeOff,
   Lock,
   Mail,
-  MessageSquareText,
   ShieldCheck,
   User,
 } from "lucide-react";
@@ -58,15 +58,20 @@ function LoginForm() {
     <div className="w-full max-w-md rounded-2xl border border-[#262626] bg-[#181818] p-8 shadow-2xl">
       <div className="mb-6 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0dbd7f] text-neutral-950">
-            <MessageSquareText className="h-5 w-5" />
-          </div>
+          <Image
+            src="/logo.png"
+            alt="Arinova WA"
+            width={40}
+            height={40}
+            unoptimized
+            className="h-10 w-10 shrink-0 rounded-xl object-cover"
+          />
           <div>
             <h1 className="text-lg font-bold tracking-tight text-white">
-              AriWa
+              Arinova WA
             </h1>
             <p className="text-xs text-neutral-400">
-              Bulk Messaging &amp; Session Control
+              WhatsApp &amp; Email Automation
             </p>
           </div>
         </div>

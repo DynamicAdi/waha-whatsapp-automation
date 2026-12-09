@@ -2,9 +2,13 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "AriWa — WhatsApp & Email Automation",
+  title: "Arinova WA — WhatsApp & Email Automation",
   description:
     "Self-hosted WhatsApp & Email bulk messaging, rotation templates, anti-ban delays, and WAHA session management.",
+  icons: {
+    icon: "/logo.png",
+    apple: "/logo.png",
+  },
 };
 
 export default function RootLayout({
